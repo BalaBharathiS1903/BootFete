@@ -74,9 +74,14 @@ export default function AdminTeamLeadsPage() {
   };
 
   const handleToggleActive = async (id) => {
-    await api.patch(`/admin/team-leads/${id}/toggle-active`);
-    showToast('Team Lead status updated.');
-    loadData();
+    setError('');
+    try {
+      await api.patch(`/admin/team-leads/${id}/toggle-active`);
+      showToast('Team Lead status updated.');
+      loadData();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to update Team Lead status.');
+    }
   };
 
   return (
@@ -254,12 +259,12 @@ export default function AdminTeamLeadsPage() {
             {!modal.id && (
               <div>
                 <label className="block text-[11px] font-bold uppercase text-[#64748B] mb-1">
-                  Initial Password (optional — defaults to BhcLead@2027)
+                  Initial Password (min 8 characters; leave blank only if SMTP is enabled to auto-email)
                 </label>
                 <input
                   type="password"
                   minLength={8}
-                  placeholder="Min 8 characters"
+                  placeholder="Enter strong temporary password (min 8 chars)"
                   value={modal.password}
                   onChange={(e) => setModal({ ...modal, password: e.target.value })}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"

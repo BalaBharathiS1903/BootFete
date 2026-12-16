@@ -1,5 +1,5 @@
 import { Navigate } from 'react-router-dom';
-import { clearAuthSession, getRoleHomePath, getStoredToken, getStoredUser } from '../../api/client';
+import { clearAuthSession, getRoleHomePath, getStoredToken, getStoredUser, isTokenExpired } from '../../api/client';
 
 export default function ProtectedRoute({
   children,
@@ -9,7 +9,7 @@ export default function ProtectedRoute({
   const token = getStoredToken();
   const user = getStoredUser();
 
-  if (!token || !user?.role || !user?.userId) {
+  if (!token || isTokenExpired(token) || !user?.role || !user?.userId) {
     clearAuthSession();
     return <Navigate to={allowedRoles?.includes('ADMIN') ? '/admin/login' : '/login'} replace />;
   }

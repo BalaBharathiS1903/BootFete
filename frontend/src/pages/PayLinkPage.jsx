@@ -5,6 +5,9 @@ import { api, BACKEND_ORIGIN } from '../api/client';
 import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
 
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_MIME = ['image/png', 'image/jpeg', 'image/webp'];
+
 export default function PayLinkPage() {
   const { registrationCode } = useParams();
   const [info, setInfo] = useState(null);
@@ -19,10 +22,6 @@ export default function PayLinkPage() {
     api.get(`/public/registrations/pay/${registrationCode}`)
       .then((res) => {
         setInfo(res.data);
-        if (res.data.utrNumber) setUtr(res.data.utrNumber);
-        if (res.data.paymentScreenshotUrl) {
-          setPreviewUrl(`${BACKEND_ORIGIN}${res.data.paymentScreenshotUrl}`);
-        }
       })
       .catch((err) => setError(err.response?.data?.error || 'Registration not found.'));
   };
@@ -31,18 +30,49 @@ export default function PayLinkPage() {
     loadInfo();
   }, [registrationCode]);
 
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
   const handleFileChange = (e) => {
     const selected = e.target.files?.[0];
     if (!selected) return;
+    setError('');
+
+    if (!ALLOWED_MIME.includes(selected.type)) {
+      setError('Only PNG, JPG, or WEBP screenshot images are allowed.');
+      e.target.value = '';
+      return;
+    }
+    if (selected.size > MAX_FILE_BYTES) {
+      setError('Screenshot size must not exceed 5MB.');
+      e.target.value = '';
+      return;
+    }
+
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+    }
     setFile(selected);
     setPreviewUrl(URL.createObjectURL(selected));
   };
 
   const handleManualUtr = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setError('');
 
-    if (!file && !info?.paymentScreenshotUrl) {
+    const cleanUtr = utr.trim();
+    if (!/^[A-Za-z0-9\-]{6,40}$/.test(cleanUtr)) {
+      setError('Please enter a valid UTR / transaction reference number (6-40 alphanumeric characters).');
+      return;
+    }
+
+    if (!file && !info?.screenshotUploaded) {
       setError('Please upload your payment screenshot.');
       return;
     }
@@ -51,7 +81,7 @@ export default function PayLinkPage() {
     try {
       const formData = new FormData();
       formData.append('registrationCode', registrationCode);
-      formData.append('utrNumber', utr);
+      formData.append('utrNumber', cleanUtr);
       if (file) {
         formData.append('screenshot', file);
       }
@@ -60,6 +90,8 @@ export default function PayLinkPage() {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
       setUtrSubmitted(true);
+      setFile(null);
+      setUtr('');
       loadInfo();
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to submit payment details.');
@@ -68,8 +100,8 @@ export default function PayLinkPage() {
     }
   };
 
-  const upiUri = info
-    ? `upi://pay?pa=${encodeURIComponent(info.upiId)}&pn=${encodeURIComponent(info.upiName)}&am=${info.totalAmount}&cu=INR&tn=${encodeURIComponent(info.registrationCode)}`
+  const upiUri = info?.upiId
+    ? `upi://pay?pa=${encodeURIComponent(info.upiId)}&pn=${encodeURIComponent(info.upiName || 'BOOTFETE')}&am=${info.totalAmount}&cu=INR&tn=${encodeURIComponent(info.registrationCode)}`
     : '';
   const qrSrc = info?.qrImageUrl
     ? `${BACKEND_ORIGIN}${info.qrImageUrl}`
@@ -153,17 +185,19 @@ export default function PayLinkPage() {
                     )}
                     <div className="text-sm text-[#64748B] space-y-2">
                       <div>1. Scan this QR code using GPay, PhonePe, or Paytm.</div>
-                      <div>
-                        2. Or pay <strong className="text-[#1E293B]">₹{info.totalAmount}</strong> to UPI ID:{' '}
-                        <strong className="text-[#1E293B] select-all">{info.upiId}</strong>
-                      </div>
+                      {info.upiId && (
+                        <div>
+                          2. Or pay <strong className="text-[#1E293B]">₹{info.totalAmount}</strong> to UPI ID:{' '}
+                          <strong className="text-[#1E293B] select-all">{info.upiId}</strong>
+                        </div>
+                      )}
                       <div>3. Enter the UTR number and upload your payment screenshot below.</div>
                     </div>
                   </div>
 
-                  {utrSubmitted && (
+                  {(utrSubmitted || info.screenshotUploaded) && (
                     <div className="bg-[#DCE8F7] border border-white text-[#1E293B] p-3.5 rounded-xl text-xs font-semibold">
-                      Payment proof submitted! Status is PENDING admin verification. You can check status anytime on My Registrations.
+                      Payment proof is on file{info.utrNumber ? ` (UTR: ${info.utrNumber})` : ''} and pending admin verification.
                     </div>
                   )}
 
@@ -175,6 +209,8 @@ export default function PayLinkPage() {
                       <input
                         required
                         minLength={6}
+                        maxLength={40}
+                        pattern="[A-Za-z0-9\-]{6,40}"
                         value={utr}
                         onChange={(e) => setUtr(e.target.value)}
                         placeholder="e.g. 412345678901"
@@ -184,11 +220,11 @@ export default function PayLinkPage() {
 
                     <div>
                       <label className="block text-xs font-bold uppercase text-[#64748B] mb-1.5">
-                        Payment Screenshot (PNG, JPG, WEBP)
+                        Payment Screenshot (PNG, JPG, WEBP · max 5MB)
                       </label>
                       <label className="flex items-center justify-center gap-2 w-full px-4 py-4 rounded-2xl border-2 border-dashed border-[#1E293B]/20 bg-white/80 hover:border-[#1E293B] cursor-pointer text-sm font-medium text-[#1E293B]">
                         <Upload className="w-4 h-4 text-[#1E293B]" />
-                        <span>{file ? file.name : 'Choose payment screenshot image'}</span>
+                        <span>{file ? file.name : info.screenshotUploaded ? 'Upload replacement screenshot (optional)' : 'Choose payment screenshot image'}</span>
                         <input
                           type="file"
                           accept="image/png,image/jpeg,image/webp"
@@ -199,7 +235,7 @@ export default function PayLinkPage() {
                       {previewUrl && (
                         <img
                           src={previewUrl}
-                          alt="Payment Screenshot Preview"
+                          alt="Selected Payment Screenshot Preview"
                           className="mt-3 max-h-56 rounded-xl border border-white object-contain bg-white"
                         />
                       )}

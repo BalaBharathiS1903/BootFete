@@ -9,11 +9,11 @@ export default function AdminDashboardPage() {
   const [statsError, setStatsError] = useState('');
   const [analytics, setAnalytics] = useState(null);
   const [qrUrl, setQrUrl] = useState('');
-  const [upiId, setUpiId] = useState('balabharathi617@okhdfcbank');
+  const [upiId, setUpiId] = useState('');
   const [upiName, setUpiName] = useState('BOOTFETE MCA BHC');
   const [qrMsg, setQrMsg] = useState('');
   const [qrBusy, setQrBusy] = useState(false);
-  const [mailStatus, setMailStatus] = useState({ configured: false, senderEmail: 'balabharathis1905@gmail.com' });
+  const [mailStatus, setMailStatus] = useState({ configured: false, senderEmail: '' });
   const [mailAudience, setMailAudience] = useState('ALL_STUDENTS');
   const [mailSubject, setMailSubject] = useState('');
   const [mailBody, setMailBody] = useState('');
@@ -106,10 +106,12 @@ export default function AdminDashboardPage() {
     }
   };
 
-  const previewUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&cu=INR`;
+  const previewUri = upiId ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiName)}&cu=INR` : '';
   const previewSrc = qrUrl
     ? `${BACKEND_ORIGIN}${qrUrl}?t=${Date.now()}`
-    : `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(previewUri)}`;
+    : previewUri
+    ? `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(previewUri)}`
+    : '';
 
   return (
     <AdminLayout>
@@ -126,7 +128,9 @@ export default function AdminDashboardPage() {
               <p className="text-sm text-[#64748B] mt-1">
                 {qrUrl
                   ? 'Students currently see your uploaded custom QR image.'
-                  : `Using auto-generated dynamic UPI QR for ${upiId}.`}
+                  : upiId
+                  ? `Using auto-generated dynamic UPI QR for ${upiId}.`
+                  : 'Set a UPI ID or upload a custom QR image.'}
               </p>
             </div>
 
@@ -183,11 +187,17 @@ export default function AdminDashboardPage() {
           </div>
 
           <div className="shrink-0 flex flex-col items-center bg-white rounded-2xl border border-slate-200 p-3">
-            <img
-              src={previewSrc}
-              alt="Active UPI QR Preview"
-              className="w-32 h-32 object-contain rounded-xl"
-            />
+            {previewSrc ? (
+              <img
+                src={previewSrc}
+                alt="Active UPI QR Preview"
+                className="w-32 h-32 object-contain rounded-xl"
+              />
+            ) : (
+              <div className="w-32 h-32 rounded-xl bg-slate-50 flex items-center justify-center text-xs text-[#64748B] text-center p-2">
+                No UPI ID set
+              </div>
+            )}
             <span className="mt-2 text-[11px] font-semibold text-[#64748B]">
               {qrUrl ? 'Custom Uploaded QR' : 'Auto-Generated QR'}
             </span>
@@ -280,7 +290,7 @@ export default function AdminDashboardPage() {
                   Mail All Students
                 </h2>
                 <p className="text-xs text-[#64748B] mt-1">
-                  Sender: <b>{mailStatus.senderEmail || 'balabharathis1905@gmail.com'}</b> ·{' '}
+                  Sender: <b>{mailStatus.senderEmail || 'Not configured'}</b> ·{' '}
                   {mailStatus.configured ? (
                     <span className="text-emerald-700 font-bold">SMTP Ready</span>
                   ) : (

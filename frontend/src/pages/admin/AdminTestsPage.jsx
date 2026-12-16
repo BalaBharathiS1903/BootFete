@@ -133,8 +133,12 @@ export default function AdminTestsPage() {
   };
 
   const openBankReview = async (id) => {
-    const { data } = await api.get(`/admin/question-banks/${id}`);
-    setSelectedBank(data);
+    try {
+      const { data } = await api.get(`/admin/question-banks/${id}`);
+      setSelectedBank(data);
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Failed to load question bank.');
+    }
   };
 
   const handleBankDecision = async (id, action) => {
@@ -143,15 +147,23 @@ export default function AdminTestsPage() {
         ? 'Approved for testing'
         : window.prompt(`Enter remarks for ${action}:`);
     if (remarks === null) return;
-    await api.patch(`/admin/question-banks/${id}/${action}`, { remarks });
-    showToast(`Question bank updated (${action}).`);
-    setSelectedBank(null);
-    loadAll();
+    try {
+      await api.patch(`/admin/question-banks/${id}/${action}`, { remarks });
+      showToast(`Question bank updated (${action}).`);
+      setSelectedBank(null);
+      loadAll();
+    } catch (err) {
+      showToast(err.response?.data?.error || `Failed to ${action} question bank.`);
+    }
   };
 
   const openResults = async (test) => {
-    const { data } = await api.get(`/admin/tests/${test.id}/results`);
-    setResultsData({ test, rows: data || [] });
+    try {
+      const { data } = await api.get(`/admin/tests/${test.id}/results`);
+      setResultsData({ test, rows: data || [] });
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Failed to load results.');
+    }
   };
 
   return (

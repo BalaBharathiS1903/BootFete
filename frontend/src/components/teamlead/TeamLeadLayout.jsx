@@ -2,14 +2,19 @@
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { LayoutDashboard, CheckSquare, FileSpreadsheet, LogOut, Menu, X } from 'lucide-react';
 import { BootfeetLogo } from '../common/MotionPrimitives';
-import { clearAuthSession, getStoredUser } from '../../api/client';
+import { api, clearAuthSession, getStoredUser } from '../../api/client';
 
 export default function TeamLeadLayout({ children }) {
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
   const user = getStoredUser();
 
-  const logout = () => {
+  const logout = async () => {
+    try {
+      await api.post('/auth/logout');
+    } catch {
+      // ignore if token already expired
+    }
     clearAuthSession();
     navigate('/login');
   };

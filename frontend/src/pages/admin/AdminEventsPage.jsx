@@ -34,20 +34,28 @@ export default function AdminEventsPage() {
   const handleSave = async (e) => {
     e.preventDefault();
     setError('');
-    const payload = { ...modal, fee: Number(modal.fee) };
-    if (modal.id) {
-      await api.put(`/admin/events/${modal.id}`, payload);
-    } else {
-      await api.post('/admin/events', payload);
+    try {
+      const payload = { ...modal, fee: Number(modal.fee) };
+      if (modal.id) {
+        await api.put(`/admin/events/${modal.id}`, payload);
+      } else {
+        await api.post('/admin/events', payload);
+      }
+      setModal(null);
+      loadEvents();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to save event.');
     }
-    setModal(null);
-    loadEvents();
   };
 
   const handleToggle = async (id) => {
     setError('');
-    await api.patch(`/admin/events/${id}/toggle`);
-    loadEvents();
+    try {
+      await api.patch(`/admin/events/${id}/toggle`);
+      loadEvents();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to toggle event status.');
+    }
   };
 
   const handleDelete = async (ev) => {

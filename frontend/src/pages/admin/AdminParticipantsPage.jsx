@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { api, BACKEND_ORIGIN } from '../../api/client';
 import AdminLayout from '../../components/admin/AdminLayout';
+import ProtectedScreenshotModal from '../../components/common/ProtectedScreenshotModal';
 
 const STATUS_TABS = [
   { label: 'All', value: '' },
@@ -25,106 +26,151 @@ export default function AdminParticipantsPage() {
   const [toast, setToast] = useState('');
   const [qrModal, setQrModal] = useState(false);
   const [currentQr, setCurrentQr] = useState('');
-  const [upiId, setUpiId] = useState('balabharathi617@okhdfcbank');
+  const [upiId, setUpiId] = useState('');
   const [upiName, setUpiName] = useState('BOOTFETE MCA BHC');
   const [qrFile, setQrFile] = useState(null);
   const [screenshotModal, setScreenshotModal] = useState('');
   const [openMenuId, setOpenMenuId] = useState(null);
+  const [page, setPage] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalElements, setTotalElements] = useState(0);
 
-  const loadData = async () => {
-    const params = {};
+  const notify = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 3500);
+  };
+
+  const loadData = async (targetPage = page) => {
+    const params = { page: targetPage, size: 25 };
     if (query) params.query = query;
     if (eventId) params.eventId = eventId;
     if (source) params.source = source;
     if (status) params.status = status;
 
-    const [regRes, evRes, qrRes] = await Promise.all([
-      api.get('/admin/registrations', { params }),
-      api.get('/admin/events'),
-      api.get('/admin/payment-qr')
-    ]);
-    setRows(regRes.data);
-    setEvents(evRes.data);
-    setCurrentQr(qrRes.data.qrImageUrl || '');
-    if (qrRes.data.upiId) setUpiId(qrRes.data.upiId);
-    if (qrRes.data.upiName) setUpiName(qrRes.data.upiName);
+    try {
+      const [regRes, evRes, qrRes] = await Promise.all([
+        api.get('/admin/registrations/paged', { params }),
+        api.get('/admin/events'),
+        api.get('/admin/payment-qr')
+      ]);
+      setRows(regRes.data?.content || []);
+      setTotalPages(Math.max(1, regRes.data?.totalPages || 1));
+      setTotalElements(regRes.data?.totalElements || 0);
+      setEvents(evRes.data);
+      setCurrentQr(qrRes.data.qrImageUrl || '');
+      if (qrRes.data.upiId) setUpiId(qrRes.data.upiId);
+      if (qrRes.data.upiName) setUpiName(qrRes.data.upiName);
+    } catch (err) {
+      notify(err.response?.data?.error || 'Failed to load participants.');
+    }
   };
 
   useEffect(() => {
-    loadData();
-  }, [eventId, source, status]);
+    loadData(page);
+  }, [eventId, source, status, page]);
 
   const handleSearch = (e) => {
     e.preventDefault();
-    loadData();
+    if (page !== 0) {
+      setPage(0);
+    } else {
+      loadData(0);
+    }
   };
 
   const handleDelete = async (id) => {
     setOpenMenuId(null);
     if (!window.confirm('Delete this registration?')) return;
-    await api.delete(`/admin/registrations/${id}`);
-    loadData();
+    try {
+      await api.delete(`/admin/registrations/${id}`);
+      notify('Registration deleted.');
+      loadData();
+    } catch (err) {
+      notify(err.response?.data?.error || 'Failed to delete registration.');
+    }
   };
 
   const handleResendEmail = async (id) => {
     setOpenMenuId(null);
-    const { data } = await api.post(`/admin/registrations/${id}/resend-email`);
-    setToast(data.message);
-    setTimeout(() => setToast(''), 3000);
+    try {
+      const { data } = await api.post(`/admin/registrations/${id}/resend-email`);
+      notify(data.message);
+    } catch (err) {
+      notify(err.response?.data?.error || 'Failed to resend email.');
+    }
   };
 
   const handleApprove = async (id) => {
     setOpenMenuId(null);
-    await api.patch(`/admin/registrations/${id}/approve`);
-    setToast('Payment approved and confirmation email queued.');
-    setTimeout(() => setToast(''), 3000);
-    loadData();
+    try {
+      await api.patch(`/admin/registrations/${id}/approve`);
+      notify('Payment approved and confirmation email queued.');
+      loadData();
+    } catch (err) {
+      notify(err.response?.data?.error || 'Failed to approve payment.');
+    }
   };
 
   const handleReject = async (id) => {
     setOpenMenuId(null);
     const reason = window.prompt('Rejection reason (optional):', 'Invalid or unmatched UTR');
     if (reason === null) return;
-    await api.patch(`/admin/registrations/${id}/reject`, { reason });
-    loadData();
+    try {
+      await api.patch(`/admin/registrations/${id}/reject`, { reason });
+      notify('Payment rejected.');
+      loadData();
+    } catch (err) {
+      notify(err.response?.data?.error || 'Failed to reject payment.');
+    }
   };
 
   const handleMarkCash = async (id) => {
     setOpenMenuId(null);
     if (!window.confirm('Mark this registration as paid by CASH?')) return;
-    await api.patch(`/admin/registrations/${id}/mark-cash`);
-    setToast('Marked as CASH paid and confirmation email queued.');
-    setTimeout(() => setToast(''), 3000);
-    loadData();
+    try {
+      await api.patch(`/admin/registrations/${id}/mark-cash`);
+      notify('Marked as CASH paid and confirmation email queued.');
+      loadData();
+    } catch (err) {
+      notify(err.response?.data?.error || 'Failed to mark cash paid.');
+    }
   };
 
   const handleSaveEdit = async (e) => {
     e.preventDefault();
-    await api.put(`/admin/registrations/${editing.id}`, {
-      name: editing.name,
-      college: editing.college || '',
-      department: editing.department,
-      year: editing.year,
-      email: editing.email,
-      phone: editing.phone
-    });
-    setEditing(null);
-    loadData();
+    try {
+      await api.put(`/admin/registrations/${editing.id}`, {
+        name: editing.name,
+        college: editing.college || '',
+        department: editing.department,
+        year: editing.year,
+        email: editing.email,
+        phone: editing.phone
+      });
+      setEditing(null);
+      notify('Participant updated.');
+      loadData();
+    } catch (err) {
+      notify(err.response?.data?.error || 'Failed to update participant.');
+    }
   };
 
   const handleUploadQr = async (e) => {
     e.preventDefault();
     if (!qrFile) return;
-    const formData = new FormData();
-    formData.append('file', qrFile);
-    const { data } = await api.post('/admin/payment-qr', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' }
-    });
-    setCurrentQr(data.qrImageUrl);
-    setQrFile(null);
-    setQrModal(false);
-    setToast('UPI QR code uploaded successfully.');
-    setTimeout(() => setToast(''), 3000);
+    try {
+      const formData = new FormData();
+      formData.append('file', qrFile);
+      const { data } = await api.post('/admin/payment-qr', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      setCurrentQr(data.qrImageUrl);
+      setQrFile(null);
+      setQrModal(false);
+      notify('UPI QR code uploaded successfully.');
+    } catch (err) {
+      notify(err.response?.data?.error || 'Failed to upload QR code.');
+    }
   };
 
   const handleSaveUpiSettings = async () => {
@@ -315,7 +361,7 @@ export default function AdminParticipantsPage() {
                 {r.paymentScreenshotUrl && (
                   <button
                     type="button"
-                    onClick={() => setScreenshotModal(`${BACKEND_ORIGIN}${r.paymentScreenshotUrl}`)}
+                    onClick={() => setScreenshotModal(r.paymentScreenshotUrl)}
                     className="mt-0.5 inline-flex items-center gap-1 font-bold text-[#1E293B] underline"
                   >
                     <ImageIcon className="w-3.5 h-3.5" />
@@ -403,6 +449,32 @@ export default function AdminParticipantsPage() {
           </div>
         )}
       </div>
+
+      {totalPages > 1 && (
+        <div className="mt-6 flex items-center justify-between text-xs font-semibold text-[#64748B]">
+          <span>
+            Showing page {page + 1} of {totalPages} ({totalElements} total)
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page === 0}
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              className="px-4 py-2 rounded-full bg-white border border-slate-200 text-[#1E293B] disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={page + 1 >= totalPages}
+              onClick={() => setPage((p) => p + 1)}
+              className="px-4 py-2 rounded-full bg-white border border-slate-200 text-[#1E293B] disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Edit Modal */}
       {editing && (
@@ -514,27 +586,7 @@ export default function AdminParticipantsPage() {
         </div>
       )}
 
-      {/* View Payment Screenshot Modal */}
-      {screenshotModal && (
-        <div
-          onClick={() => setScreenshotModal('')}
-          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
-        >
-          <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-3xl p-4 max-w-lg w-full space-y-3">
-            <div className="flex items-center justify-between px-2">
-              <h2 className="font-display font-bold text-base">Student Payment Screenshot</h2>
-              <button type="button" onClick={() => setScreenshotModal('')}>
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <img
-              src={screenshotModal}
-              alt="Student Payment Screenshot"
-              className="w-full max-h-[70vh] object-contain rounded-2xl bg-neutral-50"
-            />
-          </div>
-        </div>
-      )}
+      <ProtectedScreenshotModal screenshotPath={screenshotModal} onClose={() => setScreenshotModal('')} />
     </AdminLayout>
   );
 }

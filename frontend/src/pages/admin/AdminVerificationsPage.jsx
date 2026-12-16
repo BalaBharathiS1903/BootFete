@@ -36,34 +36,46 @@ export default function AdminVerificationsPage() {
   }, [eventId, adminStatus]);
 
   const handleApprove = async (id) => {
-    const { data } = await api.patch(`/admin/verifications/${id}/approve`, { notes: 'Approved by Admin' });
-    if (data.newlyProvisioned && data.tempPassword) {
-      const mailNote = data.emailSent
-        ? 'Email sent!'
-        : `Email failed: ${data.emailError || 'Check MAIL_PASSWORD'}`;
-      showToast(`Approved! ID: ${data.portalUsername} | Temp Pass: ${data.tempPassword} (${mailNote})`);
-    } else {
-      showToast(`Approved! Portal ID: ${data.portalUsername} (already provisioned — click Resend Credentials to email a new password).`);
+    try {
+      const { data } = await api.patch(`/admin/verifications/${id}/approve`, { notes: 'Approved by Admin' });
+      if (data.newlyProvisioned) {
+        const mailNote = data.emailSent
+          ? 'Credentials emailed to student!'
+          : `Email not sent (${data.emailError || 'configure MAIL_PASSWORD'})`;
+        showToast(`Approved! Portal ID: ${data.portalUsername} (${mailNote})`);
+      } else {
+        showToast(`Approved! Portal ID: ${data.portalUsername} (already provisioned).`);
+      }
+      loadData();
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Failed to approve student.');
     }
-    loadData();
   };
 
   const handleResendCredentials = async (id) => {
-    const { data } = await api.post(`/admin/verifications/${id}/resend-credentials`);
-    if (data.emailSent) {
-      showToast(`Credentials emailed to ${data.email}! ID: ${data.portalUsername} | Temp Pass: ${data.tempPassword}`);
-    } else {
-      showToast(`Password reset (ID: ${data.portalUsername} | Temp Pass: ${data.tempPassword}) — Email error: ${data.emailError}`);
+    try {
+      const { data } = await api.post(`/admin/verifications/${id}/resend-credentials`);
+      if (data.emailSent) {
+        showToast(`New one-time credentials emailed to ${data.email} (Portal ID: ${data.portalUsername}).`);
+      } else {
+        showToast(`Credentials rotated for ${data.portalUsername} — Email error: ${data.emailError || 'SMTP not configured'}`);
+      }
+      loadData();
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Failed to resend credentials.');
     }
-    loadData();
   };
 
   const handleReject = async (id) => {
     const reason = window.prompt('Enter rejection reason:');
     if (!reason) return;
-    await api.patch(`/admin/verifications/${id}/reject`, { notes: reason });
-    showToast('Verification rejected.');
-    loadData();
+    try {
+      await api.patch(`/admin/verifications/${id}/reject`, { notes: reason });
+      showToast('Verification rejected.');
+      loadData();
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Failed to reject verification.');
+    }
   };
 
   const openMessages = async (item) => {
