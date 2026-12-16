@@ -33,6 +33,9 @@ public class User {
     @Column(name = "otp_consumed", nullable = false)
     private boolean otpConsumed = false;
 
+    @Column(name = "token_version", nullable = false)
+    private long tokenVersion = 0L;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -73,6 +76,9 @@ public class User {
 
     public boolean isOtpConsumed() { return otpConsumed; }
     public void setOtpConsumed(boolean otpConsumed) { this.otpConsumed = otpConsumed; }
+
+    public long getTokenVersion() { return tokenVersion; }
+    public void setTokenVersion(long tokenVersion) { this.tokenVersion = tokenVersion; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }

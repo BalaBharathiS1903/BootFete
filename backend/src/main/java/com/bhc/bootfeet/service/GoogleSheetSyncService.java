@@ -18,8 +18,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.time.Duration;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -28,6 +27,7 @@ import java.util.regex.Pattern;
 public class GoogleSheetSyncService {
 
     private static final Pattern EVENT_NUM_PATTERN = Pattern.compile("^event\\s*(\\d+)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SHEET_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{10,120}$");
 
     private final EventRepository eventRepository;
     private final RegistrationService registrationService;
@@ -77,8 +77,12 @@ public class GoogleSheetSyncService {
         if (sheetId == null || sheetId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Google Sheet ID is not configured");
         }
+        String cleanSheetId = sheetId.trim();
+        if (!SHEET_ID_PATTERN.matcher(cleanSheetId).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Configured Google Sheet ID format is invalid");
+        }
 
-        String csvUrl = "https://docs.google.com/spreadsheets/d/" + sheetId.trim() + "/export?format=csv";
+        String csvUrl = "https://docs.google.com/spreadsheets/d/" + cleanSheetId + "/export?format=csv";
         int imported = 0;
         int skipped = 0;
         List<String> errors = new ArrayList<>();
@@ -94,7 +98,7 @@ public class GoogleSheetSyncService {
                 List<String> headers = parseCsvLine(headerLine);
                 Map<String, Integer> colMap = new HashMap<>();
                 for (int i = 0; i < headers.size(); i++) {
-                    colMap.put(headers.get(i).trim().toLowerCase(), i);
+                    colMap.put(headers.get(i).trim().toLowerCase(Locale.ROOT), i);
                 }
 
                 String line;
@@ -150,43 +154,31 @@ public class GoogleSheetSyncService {
         } catch (ResponseStatusException rse) {
             throw rse;
         } catch (Exception ex) {
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Failed to sync Google Sheet: " + ex.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Failed to sync Google Sheet");
         }
 
         return Map.of("imported", imported, "skipped", skipped, "errors", errors);
     }
 
     private InputStream fetchCsvStream(String csvUrl) throws Exception {
-        HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build();
-        HttpRequest req = HttpRequest.newBuilder(URI.create(csvUrl)).GET().build();
+        HttpClient client = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .build();
+        HttpRequest req = HttpRequest.newBuilder(URI.create(csvUrl))
+                .timeout(Duration.ofSeconds(15))
+                .GET()
+                .build();
         HttpResponse<byte[]> resp = client.send(req, HttpResponse.BodyHandlers.ofByteArray());
 
         if (resp.statusCode() == 200) {
             return new ByteArrayInputStream(resp.body());
         }
-
         if (resp.statusCode() == 401 || resp.statusCode() == 403) {
-            Path tempCsv = Files.createTempFile("bootfeet-sheet-", ".csv");
-            try {
-                ProcessBuilder pb = new ProcessBuilder(
-                        "cmd.exe", "/c", "gsheets", "readonly", "export",
-                        sheetId.trim(), tempCsv.toAbsolutePath().toString(), "--format", "csv"
-                );
-                pb.redirectErrorStream(true);
-                Process proc = pb.start();
-                String cliOut = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-                int exit = proc.waitFor();
-                if (exit == 0 && Files.exists(tempCsv)) {
-                    byte[] bytes = Files.readAllBytes(tempCsv);
-                    return new ByteArrayInputStream(bytes);
-                }
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_GATEWAY,
-                        "Sheet is private (HTTP " + resp.statusCode() + "). Set Sheet sharing to 'Anyone with the link can view'. CLI fallback: " + cliOut.trim()
-                );
-            } finally {
-                Files.deleteIfExists(tempCsv);
-            }
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY,
+                    "Google Sheet is private (HTTP " + resp.statusCode() + "). Enable 'Anyone with the link can view' or use the Google Form webhook."
+            );
         }
 
         throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Unable to fetch Google Sheet (HTTP " + resp.statusCode() + ")");

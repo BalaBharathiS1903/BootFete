@@ -1,5 +1,6 @@
 package com.bhc.bootfeet.repository;
 
+import com.bhc.bootfeet.entity.RoleName;
 import com.bhc.bootfeet.entity.User;
 import org.springframework.data.jpa.repository.JpaRepository;
 
@@ -10,4 +11,5 @@ public interface UserRepository extends JpaRepository<User, Long> {
     Optional<User> findByEmailIgnoreCase(String email);
     boolean existsByUsernameIgnoreCase(String username);
     boolean existsByEmailIgnoreCase(String email);
+    boolean existsByRoleName(RoleName roleName);
 }

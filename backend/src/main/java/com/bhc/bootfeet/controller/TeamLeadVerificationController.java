@@ -6,7 +6,9 @@ import com.bhc.bootfeet.entity.TeamLeadEvent;
 import com.bhc.bootfeet.security.AuthenticatedUser;
 import com.bhc.bootfeet.security.EventAccessGuard;
 import com.bhc.bootfeet.service.VerificationService;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -14,6 +16,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/team-lead")
+@PreAuthorize("hasRole('TEAM_LEAD')")
 public class TeamLeadVerificationController {
 
     private final EventAccessGuard eventAccessGuard;
@@ -27,6 +30,7 @@ public class TeamLeadVerificationController {
     }
 
     @GetMapping("/dashboard")
+    @Transactional
     public Map<String, Object> dashboard(@AuthenticationPrincipal AuthenticatedUser principal) {
         TeamLead tl = eventAccessGuard.requireTeamLead(principal);
         List<TeamLeadEvent> assigned = eventAccessGuard.getAssignedEvents(principal);

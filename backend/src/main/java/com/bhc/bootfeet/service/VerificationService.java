@@ -5,6 +5,7 @@ import com.bhc.bootfeet.entity.*;
 import com.bhc.bootfeet.repository.*;
 import com.bhc.bootfeet.security.AuthenticatedUser;
 import com.bhc.bootfeet.security.EventAccessGuard;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -60,17 +61,22 @@ public class VerificationService {
 
     @Transactional
     public void ensureVerificationsSynced() {
-        List<RegistrationEvent> all = registrationEventRepository.findAll();
-        for (RegistrationEvent re : all) {
-            Long regId = re.getRegistration().getId();
-            Long evId = re.getEvent().getId();
-            if (verificationRepository.findByRegistrationIdAndEventId(regId, evId).isEmpty()) {
-                StudentVerification sv = new StudentVerification();
-                sv.setRegistration(re.getRegistration());
-                sv.setEvent(re.getEvent());
-                sv.setStudent(re.getStudent());
-                verificationRepository.save(sv);
-            }
+        List<RegistrationEvent> missing = registrationEventRepository.findUnverifiedRegistrationEvents();
+        if (missing.isEmpty()) {
+            return;
+        }
+        List<StudentVerification> toCreate = new ArrayList<>(missing.size());
+        for (RegistrationEvent re : missing) {
+            StudentVerification sv = new StudentVerification();
+            sv.setRegistration(re.getRegistration());
+            sv.setEvent(re.getEvent());
+            sv.setStudent(re.getStudent());
+            toCreate.add(sv);
+        }
+        try {
+            verificationRepository.saveAll(toCreate);
+        } catch (DataIntegrityViolationException ignored) {
+            // Another concurrent request may have created one of the records
         }
     }
 
@@ -93,13 +99,9 @@ public class VerificationService {
     @Transactional
     public List<VerificationDto.VerificationItem> listForAdmin(Long eventId, String teamLeadStatus, String adminStatus) {
         ensureVerificationsSynced();
-        List<StudentVerification> items = (eventId != null)
-                ? verificationRepository.findByEventIdOrderByCreatedAtDesc(eventId)
-                : verificationRepository.findAll();
-        return items.stream()
-                .filter(sv -> teamLeadStatus == null || teamLeadStatus.isBlank() || teamLeadStatus.equalsIgnoreCase(sv.getTeamLeadStatus()))
-                .filter(sv -> adminStatus == null || adminStatus.isBlank() || adminStatus.equalsIgnoreCase(sv.getAdminStatus()))
-                .sorted(Comparator.comparing(StudentVerification::getCreatedAt).reversed())
+        String tlFilter = (teamLeadStatus != null && !teamLeadStatus.isBlank()) ? teamLeadStatus.trim() : null;
+        String adFilter = (adminStatus != null && !adminStatus.isBlank()) ? adminStatus.trim() : null;
+        return verificationRepository.findFilteredForAdmin(eventId, tlFilter, adFilter).stream()
                 .map(this::toDto)
                 .toList();
     }
@@ -112,7 +114,7 @@ public class VerificationService {
 
         sv.setTeamLead(tl);
         sv.setTeamLeadStatus("VERIFIED");
-        sv.setTeamLeadNotes(notes);
+        sv.setTeamLeadNotes(notes != null ? notes.trim() : null);
         sv.setVerifiedAt(LocalDateTime.now());
         sv = verificationRepository.save(sv);
 
@@ -135,7 +137,7 @@ public class VerificationService {
         sv.setVerifiedAt(LocalDateTime.now());
         sv = verificationRepository.save(sv);
 
-        auditService.log(principal.userId(), "TEAM_LEAD", "VERIFICATION_REJECTED", "STUDENT_VERIFICATION", String.valueOf(id), reason);
+        auditService.log(principal.userId(), "TEAM_LEAD", "VERIFICATION_REJECTED", "STUDENT_VERIFICATION", String.valueOf(id), reason.trim());
         return toDto(sv);
     }
 
@@ -162,9 +164,10 @@ public class VerificationService {
 
     @Transactional
     public Map<String, Object> adminApprove(AuthenticatedUser admin, Long id, String notes) {
+        requireAdmin(admin);
         StudentVerification sv = findOrThrow(id);
         sv.setAdminStatus("APPROVED");
-        sv.setAdminNotes(notes);
+        sv.setAdminNotes(notes != null ? notes.trim() : null);
         sv.setApprovedAt(LocalDateTime.now());
         sv = verificationRepository.save(sv);
 
@@ -225,7 +228,7 @@ public class VerificationService {
         }
 
         auditService.log(
-                admin != null ? admin.userId() : null, "ADMIN",
+                admin.userId(), "ADMIN",
                 "STUDENT_APPROVED", "STUDENT_VERIFICATION", String.valueOf(id),
                 "Approved student " + student.getRegisterNo() + " for " + sv.getEvent().getTitle()
         );
@@ -238,14 +241,12 @@ public class VerificationService {
         if (emailError != null) {
             result.put("emailError", emailError);
         }
-        if (tempPassword != null) {
-            result.put("tempPassword", tempPassword);
-        }
         return result;
     }
 
     @Transactional
     public Map<String, Object> resendCredentials(AuthenticatedUser admin, Long id) {
+        requireAdmin(admin);
         StudentVerification sv = findOrThrow(id);
         if (!"APPROVED".equalsIgnoreCase(sv.getAdminStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Approve the student first before resending credentials");
@@ -260,6 +261,7 @@ public class VerificationService {
         portalUser.setPasswordHash(passwordEncoder.encode(tempPassword));
         portalUser.setMustChangePassword(false);
         portalUser.setOtpConsumed(false);
+        portalUser.setTokenVersion(portalUser.getTokenVersion() + 1);
         userRepository.save(portalUser);
 
         String emailError = emailService.sendStudentPortalCredentialsSync(
@@ -272,14 +274,13 @@ public class VerificationService {
         boolean emailSent = (emailError == null);
 
         auditService.log(
-                admin != null ? admin.userId() : null, "ADMIN",
+                admin.userId(), "ADMIN",
                 "CREDENTIALS_RESENT", "STUDENT_VERIFICATION", String.valueOf(id),
                 "Resent credentials to " + student.getEmail() + " (sent=" + emailSent + ")"
         );
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("portalUsername", portalUser.getUsername());
-        result.put("tempPassword", tempPassword);
         result.put("email", student.getEmail());
         result.put("emailSent", emailSent);
         if (emailError != null) {
@@ -290,6 +291,7 @@ public class VerificationService {
 
     @Transactional
     public VerificationDto.VerificationItem adminReject(AuthenticatedUser admin, Long id, String reason) {
+        requireAdmin(admin);
         if (reason == null || reason.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Rejection reason is required");
         }
@@ -298,16 +300,14 @@ public class VerificationService {
         sv.setAdminNotes(reason.trim());
         sv = verificationRepository.save(sv);
 
-        auditService.log(admin != null ? admin.userId() : null, "ADMIN", "ADMIN_VERIFICATION_REJECTED", "STUDENT_VERIFICATION", String.valueOf(id), reason);
+        auditService.log(admin.userId(), "ADMIN", "ADMIN_VERIFICATION_REJECTED", "STUDENT_VERIFICATION", String.valueOf(id), reason.trim());
         return toDto(sv);
     }
 
     @Transactional(readOnly = true)
     public List<VerificationDto.MessageItem> getMessages(AuthenticatedUser principal, Long verificationId) {
         StudentVerification sv = findOrThrow(verificationId);
-        if ("TEAM_LEAD".equals(principal.role())) {
-            eventAccessGuard.assertEventAccess(principal, sv.getEvent().getId());
-        }
+        authorizeMessageParticipant(principal, sv);
         return messageRepository.findByVerificationIdOrderByCreatedAtAsc(verificationId).stream()
                 .map(m -> new VerificationDto.MessageItem(
                         m.getId(),
@@ -326,15 +326,33 @@ public class VerificationService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Message cannot be empty");
         }
         StudentVerification sv = findOrThrow(verificationId);
-        if ("TEAM_LEAD".equals(principal.role())) {
-            eventAccessGuard.assertEventAccess(principal, sv.getEvent().getId());
-        }
+        authorizeMessageParticipant(principal, sv);
         User sender = userRepository.findById(principal.userId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         ApprovalMessage saved = saveMessageInternal(sv, sender, principal.role(), text.trim());
         return new VerificationDto.MessageItem(
                 saved.getId(), sender.getId(), sender.getUsername(), saved.getSenderRole(), saved.getMessage(), saved.getCreatedAt()
         );
+    }
+
+    private void authorizeMessageParticipant(AuthenticatedUser principal, StudentVerification sv) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        if ("ADMIN".equals(principal.role())) {
+            return;
+        }
+        if ("TEAM_LEAD".equals(principal.role())) {
+            eventAccessGuard.assertEventAccess(principal, sv.getEvent().getId());
+            return;
+        }
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to access verification messages");
+    }
+
+    private void requireAdmin(AuthenticatedUser admin) {
+        if (admin == null || !"ADMIN".equals(admin.role())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Administrator access required");
+        }
     }
 
     private ApprovalMessage saveMessageInternal(StudentVerification sv, User sender, String role, String text) {
@@ -362,8 +380,8 @@ public class VerificationService {
     }
 
     private String generateTempPassword() {
-        StringBuilder sb = new StringBuilder(10);
-        for (int i = 0; i < 10; i++) {
+        StringBuilder sb = new StringBuilder(12);
+        for (int i = 0; i < 12; i++) {
             sb.append(TEMP_CHARS.charAt(RANDOM.nextInt(TEMP_CHARS.length())));
         }
         return sb.toString();
