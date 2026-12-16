@@ -75,7 +75,8 @@
 ```powershell
 cd backend
 $env:DB_PASSWORD="your_mysql_password"
-$env:MAIL_USERNAME="balabharathis1905@gmail.com"
+$env:JWT_SECRET="your_strong_random_256_bit_jwt_secret"
+$env:MAIL_USERNAME="your_email@gmail.com"
 $env:MAIL_PASSWORD="your_16_char_gmail_app_password"
 .\mvnw.cmd spring-boot:run
 ```

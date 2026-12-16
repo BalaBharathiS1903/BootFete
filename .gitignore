@@ -9,8 +9,16 @@ backend/target/
 backend/.env
 frontend/.env
 
-# Runtime uploads
+# Runtime uploads & private storage
 backend/uploads/
+uploads/
+backend/storage/
+storage/
+nginx/certs/*.key
+nginx/certs/*.pem
+*.crt
+*.key
+*.pem
 
 # IDE & OS
 .idea/
