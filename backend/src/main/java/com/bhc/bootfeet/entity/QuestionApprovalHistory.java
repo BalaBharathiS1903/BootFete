@@ -15,7 +15,7 @@ public class QuestionApprovalHistory {
     @JoinColumn(name = "question_bank_id", nullable = false)
     private QuestionBank questionBank;
 
-    @ManyToOne(fetch = FetchType.EAGER, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "actor_user_id", nullable = false)
     private User actor;
 

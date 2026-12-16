@@ -19,7 +19,7 @@ public class TestQuestion {
     @JoinColumn(name = "test_id", nullable = false)
     private ExamTest test;
 
-    @ManyToOne(fetch = FetchType.EAGER, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "question_id", nullable = false)
     private Question question;
 

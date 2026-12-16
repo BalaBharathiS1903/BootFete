@@ -1,5 +1,6 @@
 package com.bhc.bootfeet.service;
 
+import com.bhc.bootfeet.dto.AdminRegistrationDto;
 import com.bhc.bootfeet.dto.PayLookupResponse;
 import com.bhc.bootfeet.dto.RegistrationRequest;
 import com.bhc.bootfeet.dto.RegistrationResponse;
@@ -8,6 +9,9 @@ import com.bhc.bootfeet.repository.EventRepository;
 import com.bhc.bootfeet.repository.RegistrationEventRepository;
 import com.bhc.bootfeet.repository.RegistrationRepository;
 import com.bhc.bootfeet.repository.StudentRepository;
+import com.bhc.bootfeet.repository.StudentVerificationRepository;
+import com.bhc.bootfeet.security.AuthenticatedUser;
+import com.bhc.bootfeet.security.StudentAccessGuard;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -19,23 +23,28 @@ import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.regex.Pattern;
 
 @Service
 public class RegistrationService {
 
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final String CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static final Pattern UTR_PATTERN = Pattern.compile("^[A-Za-z0-9\\-]{6,40}$");
 
     private final StudentRepository studentRepository;
     private final EventRepository eventRepository;
     private final RegistrationRepository registrationRepository;
     private final RegistrationEventRepository registrationEventRepository;
+    private final StudentVerificationRepository verificationRepository;
+    private final StudentAccessGuard studentAccessGuard;
     private final EmailService emailService;
     private final FileStorageService fileStorageService;
 
-    @Value("${app.upi.id:balabharathi617@okhdfcbank}")
+    @Value("${app.upi.id:}")
     private String upiId;
 
-    @Value("${app.upi.name:BOOTFEET MCA BHC}")
+    @Value("${app.upi.name:BOOTFETE MCA BHC}")
     private String upiName;
 
     public RegistrationService(
@@ -43,12 +52,16 @@ public class RegistrationService {
             EventRepository eventRepository,
             RegistrationRepository registrationRepository,
             RegistrationEventRepository registrationEventRepository,
+            StudentVerificationRepository verificationRepository,
+            StudentAccessGuard studentAccessGuard,
             EmailService emailService,
             FileStorageService fileStorageService) {
         this.studentRepository = studentRepository;
         this.eventRepository = eventRepository;
         this.registrationRepository = registrationRepository;
         this.registrationEventRepository = registrationEventRepository;
+        this.verificationRepository = verificationRepository;
+        this.studentAccessGuard = studentAccessGuard;
         this.emailService = emailService;
         this.fileStorageService = fileStorageService;
     }
@@ -111,6 +124,16 @@ public class RegistrationService {
 
         Registration saved = registrationRepository.save(registration);
 
+        for (Event event : events) {
+            if (verificationRepository.findByRegistrationIdAndEventId(saved.getId(), event.getId()).isEmpty()) {
+                StudentVerification sv = new StudentVerification();
+                sv.setRegistration(saved);
+                sv.setEvent(event);
+                sv.setStudent(student);
+                verificationRepository.save(sv);
+            }
+        }
+
         if (saved.getPaymentStatus() == PaymentStatus.FREE) {
             emailService.sendConfirmationEmail(saved.getId());
         } else if (source == RegistrationSource.GOOGLE_FORM) {
@@ -122,6 +145,9 @@ public class RegistrationService {
 
     @Transactional(readOnly = true)
     public PayLookupResponse lookupForPayment(String registrationCode) {
+        if (registrationCode == null || registrationCode.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Registration code is required");
+        }
         Registration reg = registrationRepository.findByRegistrationCode(registrationCode.trim().toUpperCase())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Registration not found"));
 
@@ -134,6 +160,7 @@ public class RegistrationService {
                 })
                 .toList();
 
+        boolean hasScreenshot = reg.getPaymentScreenshotUrl() != null && !reg.getPaymentScreenshotUrl().isBlank();
         return new PayLookupResponse(
                 reg.getRegistrationCode(),
                 reg.getStudent().getRegisterNo(),
@@ -142,8 +169,9 @@ public class RegistrationService {
                 fileStorageService.getUpiId(upiId),
                 fileStorageService.getUpiName(upiName),
                 fileStorageService.getUploadedQrUrl(),
-                reg.getUtrNumber(),
-                reg.getPaymentScreenshotUrl(),
+                maskUtr(reg.getUtrNumber()),
+                hasScreenshot,
+                null,
                 reg.getRejectionReason(),
                 summaries
         );
@@ -151,25 +179,36 @@ public class RegistrationService {
 
     @Transactional
     public RegistrationResponse submitManualUtr(String registrationCode, String utrNumber, MultipartFile screenshot) {
-        if (utrNumber == null || utrNumber.trim().length() < 6) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please enter a valid UTR / transaction reference number");
+        if (registrationCode == null || registrationCode.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Registration code is required");
         }
-        Registration reg = registrationRepository.findByRegistrationCode(registrationCode.trim().toUpperCase())
+        String cleanUtr = utrNumber != null ? utrNumber.trim() : "";
+        if (!UTR_PATTERN.matcher(cleanUtr).matches()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Please enter a valid UTR / transaction reference number (6-40 alphanumeric characters)"
+            );
+        }
+
+        Registration reg = registrationRepository.findByRegistrationCodeForUpdate(registrationCode.trim().toUpperCase())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Registration not found"));
 
         if (reg.getPaymentStatus() == PaymentStatus.PAID || reg.getPaymentStatus() == PaymentStatus.FREE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Registration is already paid");
         }
+        if (registrationRepository.existsByUtrNumberIgnoreCaseAndIdNot(cleanUtr, reg.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This UTR number is already associated with another registration");
+        }
 
         if (screenshot != null && !screenshot.isEmpty()) {
-            String screenshotUrl = fileStorageService.saveScreenshot(reg.getRegistrationCode(), screenshot);
-            reg.setPaymentScreenshotUrl(screenshotUrl);
-        } else if (reg.getPaymentScreenshotUrl() == null) {
+            String storedRef = fileStorageService.saveScreenshot(reg.getRegistrationCode(), screenshot);
+            reg.setPaymentScreenshotUrl(storedRef);
+        } else if (reg.getPaymentScreenshotUrl() == null || reg.getPaymentScreenshotUrl().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please upload your payment screenshot");
         }
 
         reg.setPaymentMode("UPI_MANUAL");
-        reg.setUtrNumber(utrNumber.trim());
+        reg.setUtrNumber(cleanUtr);
         reg.setPaymentStatus(PaymentStatus.PENDING);
         reg.setRejectionReason(null);
         return toResponse(registrationRepository.save(reg));
@@ -181,6 +220,52 @@ public class RegistrationService {
                 .stream()
                 .map(this::toResponse)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<AdminRegistrationDto> getStudentRegistrations(AuthenticatedUser principal) {
+        Student student = studentAccessGuard.requireStudent(principal);
+        return registrationRepository.findByStudentIdOrderByCreatedAtDesc(student.getId()).stream()
+                .map(r -> {
+                    String screenshotUrl = (r.getPaymentScreenshotUrl() != null && !r.getPaymentScreenshotUrl().isBlank())
+                            ? "/api/student/registrations/" + r.getId() + "/screenshot"
+                            : null;
+                    return new AdminRegistrationDto(
+                            r.getId(),
+                            r.getRegistrationCode(),
+                            student.getRegisterNo(),
+                            student.getName(),
+                            student.getCollege(),
+                            student.getDepartment(),
+                            student.getYear(),
+                            student.getEmail(),
+                            student.getPhone(),
+                            r.getRegistrationEvents().stream().map(re -> re.getEvent().getTitle()).toList(),
+                            r.getTotalAmount(),
+                            r.getSource(),
+                            r.getPaymentStatus(),
+                            r.getPaymentMode(),
+                            r.getUtrNumber(),
+                            screenshotUrl,
+                            r.getRejectionReason(),
+                            r.getRazorpayPaymentId(),
+                            r.isEmailSent(),
+                            r.getCreatedAt(),
+                            r.getPaidAt()
+                    );
+                })
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public FileStorageService.StoredImage loadStudentScreenshot(AuthenticatedUser principal, Long registrationId) {
+        Student student = studentAccessGuard.requireStudent(principal);
+        Registration reg = registrationRepository.findById(registrationId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Registration not found"));
+        if (!reg.getStudent().getId().equals(student.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not own this payment record");
+        }
+        return fileStorageService.loadScreenshot(reg.getPaymentScreenshotUrl());
     }
 
     public RegistrationResponse toResponse(Registration reg) {
@@ -196,17 +281,27 @@ public class RegistrationService {
                 reg.getRegistrationCode(),
                 reg.getPaymentStatus(),
                 reg.getTotalAmount(),
-                reg.getUtrNumber(),
+                maskUtr(reg.getUtrNumber()),
                 reg.getRejectionReason(),
                 summaries
         );
     }
 
+    private String maskUtr(String utr) {
+        if (utr == null || utr.isBlank()) return null;
+        String t = utr.trim();
+        if (t.length() <= 4) return "****";
+        return "****" + t.substring(t.length() - 4);
+    }
+
     private String generateUniqueCode() {
         String code;
         do {
-            int num = 1000 + RANDOM.nextInt(9000);
-            code = "BF-2027-" + num;
+            StringBuilder suffix = new StringBuilder(8);
+            for (int i = 0; i < 8; i++) {
+                suffix.append(CODE_CHARS.charAt(RANDOM.nextInt(CODE_CHARS.length())));
+            }
+            code = "BF-2027-" + suffix;
         } while (registrationRepository.findByRegistrationCode(code).isPresent());
         return code;
     }

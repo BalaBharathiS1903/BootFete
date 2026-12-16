@@ -35,6 +35,9 @@ public record AdminRegistrationDto(
         List<String> titles = r.getRegistrationEvents().stream()
                 .map(re -> re.getEvent().getTitle())
                 .toList();
+        String screenshotEndpoint = (r.getPaymentScreenshotUrl() != null && !r.getPaymentScreenshotUrl().isBlank())
+                ? "/api/admin/registrations/" + r.getId() + "/screenshot"
+                : null;
         return new AdminRegistrationDto(
                 r.getId(),
                 r.getRegistrationCode(),
@@ -51,7 +54,7 @@ public record AdminRegistrationDto(
                 r.getPaymentStatus(),
                 r.getPaymentMode(),
                 r.getUtrNumber(),
-                r.getPaymentScreenshotUrl(),
+                screenshotEndpoint,
                 r.getRejectionReason(),
                 r.getRazorpayPaymentId(),
                 r.isEmailSent(),

@@ -15,7 +15,7 @@ public class ApprovalMessage {
     @JoinColumn(name = "verification_id", nullable = false)
     private StudentVerification verification;
 
-    @ManyToOne(fetch = FetchType.EAGER, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "sender_user_id", nullable = false)
     private User sender;
 
