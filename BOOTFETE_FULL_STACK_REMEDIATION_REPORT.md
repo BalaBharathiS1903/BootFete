@@ -409,12 +409,12 @@ Because hardcoded secrets and personal identifiers existed in prior Git commits 
 
 - **Current Branch:** `security/bootfete-audit-remediation` (base branch `main` at `7f2199c` left untouched)
 - **Total Code/Config Files Modified/Added:** `96` files (`+3485 / -784` lines across Commits 1–5), plus this final report (`BOOTFETE_FULL_STACK_REMEDIATION_REPORT.md`)
-- **Commit IDs (before final report commit):**
+- **Commit IDs:**
   - `c77ef88` — `chore(security): remove hardcoded secrets and harden startup config` (`9` files)
   - `be08386` — `fix(auth): harden JWT validation, RBAC, and safe admin seeding` (`17` files)
   - `56ceb74` — `fix(payment,exam,db): secure storage, idempotent exams, Flyway V10, and tests` (`46` files)
   - `dba2ee9` — `fix(frontend): enforce auth expiry, protected uploads, and exam stability` (`18` files)
   - `525d086` — `chore(infra): harden Docker Compose, non-root runtime, and TLS Nginx` (`6` files)
-- **Final Report Commit:** Committed cleanly on `security/bootfete-audit-remediation` immediately after writing this file.
-- **Pushed to Remote:** **No** (awaiting explicit user approval).
-- **Pull Request Created:** **No** (awaiting explicit user approval; local branch is ready for review or PR creation).
+  - `28b7cbd` — `docs(audit): add BOOTFETE full-stack remediation report` (`1` file; followed by this Git summary sync commit)
+- **Pushed to Remote:** **Yes** — pushed to `origin/security/bootfete-audit-remediation` (`https://github.com/BalaBharathiS1903/BootFete.git`).
+- **Pull Request Created:** **No** — ready for review and PR creation via `https://github.com/BalaBharathiS1903/BootFete/pull/new/security/bootfete-audit-remediation`.
