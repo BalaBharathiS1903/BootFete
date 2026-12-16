@@ -6,7 +6,7 @@
   date: '20/01/2027',
   time: '09:00 AM – 05:00 PM',
   venue: 'CS Block, Bishop Heber College, Trichy',
-  email: 'balabharathis1905@gmail.com',
+  email: import.meta.env.VITE_CONTACT_EMAIL || 'mca.bootfete@bhc.edu.in',
   phone: '+91 98765 43210',
   googleFormUrl: 'https://forms.gle/wjAsALxRKRmx4yL86',
   mapLink: 'https://maps.google.com/?q=Bishop+Heber+College+Trichy'

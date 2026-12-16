@@ -14,15 +14,21 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.util.*;
 
 @Service
 public class QuestionBankService {
 
+    private static final long MAX_IMPORT_BYTES = 5L * 1024L * 1024L;
+    private static final int MAX_IMPORT_ROWS = 5000;
     private static final Set<String> VALID_OPTIONS = Set.of("A", "B", "C", "D");
+    private static final Set<String> VALID_DIFFICULTIES = Set.of("EASY", "MEDIUM", "HARD");
 
     private final QuestionBankRepository bankRepository;
     private final QuestionRepository questionRepository;
@@ -56,9 +62,7 @@ public class QuestionBankService {
     public List<QuestionBankDto.BankSummary> listForTeamLead(AuthenticatedUser principal) {
         List<Long> assignedIds = eventAccessGuard.getAssignedEventIds(principal);
         if (assignedIds.isEmpty()) return List.of();
-        return bankRepository.findByEventIdInOrderByCreatedAtDesc(assignedIds).stream()
-                .map(this::toSummary)
-                .toList();
+        return toSummaries(bankRepository.findByEventIdInOrderByCreatedAtDesc(assignedIds));
     }
 
     @Transactional(readOnly = true)
@@ -69,11 +73,11 @@ public class QuestionBankService {
                 ? bankRepository.findByStatusOrderByCreatedAtDesc(status.toUpperCase())
                 : bankRepository.findAll();
 
-        return banks.stream()
+        List<QuestionBank> filtered = banks.stream()
                 .filter(b -> status == null || status.isBlank() || status.equalsIgnoreCase(b.getStatus()))
                 .sorted(Comparator.comparing(QuestionBank::getCreatedAt).reversed())
-                .map(this::toSummary)
                 .toList();
+        return toSummaries(filtered);
     }
 
     @Transactional
@@ -99,9 +103,7 @@ public class QuestionBankService {
     @Transactional(readOnly = true)
     public Map<String, Object> getBankDetails(AuthenticatedUser principal, Long bankId) {
         QuestionBank qb = findBankOrThrow(bankId);
-        if ("TEAM_LEAD".equals(principal.role())) {
-            eventAccessGuard.assertEventAccess(principal, qb.getEvent().getId());
-        }
+        authorizeBankAccess(principal, qb);
 
         List<QuestionBankDto.QuestionItem> questions = questionRepository.findByQuestionBankIdOrderByIdAsc(bankId).stream()
                 .map(this::toQuestionItem)
@@ -128,11 +130,10 @@ public class QuestionBankService {
     @Transactional
     public QuestionBankDto.QuestionItem addManualQuestion(AuthenticatedUser principal, Long bankId, QuestionBankDto.QuestionRequest req) {
         QuestionBank qb = findBankOrThrow(bankId);
-        if ("TEAM_LEAD".equals(principal.role())) {
-            eventAccessGuard.assertEventAccess(principal, qb.getEvent().getId());
-        }
+        authorizeBankAccess(principal, qb);
         assertEditable(qb);
 
+        validateQuestionRequest(req);
         String hash = hashQuestion(req.questionText());
         if (questionRepository.existsByQuestionBankIdAndQuestionHash(bankId, hash)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Duplicate question already exists in this bank");
@@ -145,6 +146,7 @@ public class QuestionBankService {
 
     @Transactional
     public QuestionBankDto.QuestionItem updateQuestion(AuthenticatedUser admin, Long bankId, Long questionId, QuestionBankDto.QuestionRequest req) {
+        requireAdmin(admin);
         QuestionBank qb = findBankOrThrow(bankId);
         if (qb.isLocked()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Question bank is locked because an active test uses it");
@@ -155,6 +157,7 @@ public class QuestionBankService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Question does not belong to this bank");
         }
 
+        validateQuestionRequest(req);
         String newHash = hashQuestion(req.questionText());
         if (!newHash.equals(q.getQuestionHash()) && questionRepository.existsByQuestionBankIdAndQuestionHash(bankId, newHash)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Duplicate question text");
@@ -165,7 +168,7 @@ public class QuestionBankService {
         q.setCorrectOption(normalizeOption(req.correctOption()));
         q.setMarks(req.marks() != null ? req.marks() : 1);
         q.setNegativeMarks(req.negativeMarks() != null ? req.negativeMarks() : 0);
-        q.setDifficulty(req.difficulty() != null && !req.difficulty().isBlank() ? req.difficulty().trim().toUpperCase() : "MEDIUM");
+        q.setDifficulty(normalizeDifficulty(req.difficulty()));
         q.setExplanation(req.explanation());
 
         q.getOptions().clear();
@@ -179,9 +182,7 @@ public class QuestionBankService {
     @Transactional
     public void deleteQuestion(AuthenticatedUser principal, Long bankId, Long questionId) {
         QuestionBank qb = findBankOrThrow(bankId);
-        if ("TEAM_LEAD".equals(principal.role())) {
-            eventAccessGuard.assertEventAccess(principal, qb.getEvent().getId());
-        }
+        authorizeBankAccess(principal, qb);
         assertEditable(qb);
         Question q = questionRepository.findById(questionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Question not found"));
@@ -194,32 +195,49 @@ public class QuestionBankService {
     @Transactional
     public QuestionBankDto.ImportResult importQuestions(AuthenticatedUser principal, Long bankId, MultipartFile file, boolean dryRun) {
         QuestionBank qb = findBankOrThrow(bankId);
-        if ("TEAM_LEAD".equals(principal.role())) {
-            eventAccessGuard.assertEventAccess(principal, qb.getEvent().getId());
-        }
+        authorizeBankAccess(principal, qb);
         assertEditable(qb);
 
         if (file == null || file.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please upload a CSV or XLSX file");
         }
+        if (file.getSize() > MAX_IMPORT_BYTES) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "Question file exceeds maximum 5MB limit");
+        }
 
-        String filename = Optional.ofNullable(file.getOriginalFilename()).orElse("upload.csv");
-        String lower = filename.toLowerCase();
+        String rawName = Optional.ofNullable(file.getOriginalFilename()).orElse("upload.csv");
+        String filename = Paths.get(rawName).getFileName().toString();
+        if (filename.length() > 200) {
+            filename = filename.substring(filename.length() - 200);
+        }
+        String lower = filename.toLowerCase(Locale.ROOT);
         String fileType = lower.endsWith(".xlsx") ? "XLSX" : lower.endsWith(".csv") ? "CSV" : null;
         if (fileType == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only .csv and .xlsx files are supported");
         }
 
-        List<List<String>> rows = "XLSX".equals(fileType) ? parseXlsxRows(file) : parseCsvRows(file);
+        byte[] fileBytes;
+        try {
+            fileBytes = file.getBytes();
+        } catch (IOException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unable to read uploaded file");
+        }
+        validateImportFileSignature(fileType, fileBytes);
+
+        List<List<String>> rows = "XLSX".equals(fileType) ? parseXlsxRows(fileBytes) : parseCsvRows(fileBytes);
         if (rows.size() <= 1) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "File has no data rows");
+        }
+        if (rows.size() - 1 > MAX_IMPORT_ROWS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "File exceeds maximum " + MAX_IMPORT_ROWS + " rows per import");
         }
 
         Map<String, Integer> headerMap = new HashMap<>();
         List<String> headers = rows.get(0);
         for (int i = 0; i < headers.size(); i++) {
-            headerMap.put(headers.get(i).trim().toLowerCase().replaceAll("\\s+", ""), i);
+            headerMap.put(headers.get(i).trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", ""), i);
         }
+        validateRequiredHeaders(headerMap);
 
         Set<String> seenHashes = new HashSet<>();
         questionRepository.findByQuestionBankIdOrderByIdAsc(bankId).forEach(q -> seenHashes.add(q.getQuestionHash()));
@@ -239,8 +257,9 @@ public class QuestionBankService {
             String optB = getCell(cols, headerMap, "optionb", "b");
             String optC = getCell(cols, headerMap, "optionc", "c");
             String optD = getCell(cols, headerMap, "optiond", "d");
-            String correct = getCell(cols, headerMap, "correctoption", "correct", "answer").toUpperCase();
+            String correct = getCell(cols, headerMap, "correctoption", "correct", "answer").toUpperCase(Locale.ROOT);
             String marksStr = getCell(cols, headerMap, "marks");
+            String negMarksStr = getCell(cols, headerMap, "negativemarks", "negative");
             String diff = getCell(cols, headerMap, "difficulty");
             String expl = getCell(cols, headerMap, "explanation");
 
@@ -261,9 +280,29 @@ public class QuestionBankService {
             if (!marksStr.isBlank()) {
                 try {
                     marks = Integer.parseInt(marksStr.trim());
-                    if (marks <= 0) throw new NumberFormatException();
+                    if (marks <= 0 || marks > 1000) throw new NumberFormatException();
                 } catch (NumberFormatException ex) {
-                    errors.add(new QuestionBankDto.ImportRowError(displayRow, "Invalid marks value: " + marksStr));
+                    errors.add(new QuestionBankDto.ImportRowError(displayRow, "Invalid marks value (1-1000): " + marksStr));
+                    continue;
+                }
+            }
+
+            int negativeMarks = 0;
+            if (!negMarksStr.isBlank()) {
+                try {
+                    negativeMarks = Integer.parseInt(negMarksStr.trim());
+                    if (negativeMarks < 0 || negativeMarks > marks) throw new NumberFormatException();
+                } catch (NumberFormatException ex) {
+                    errors.add(new QuestionBankDto.ImportRowError(displayRow, "Invalid negativeMarks value: " + negMarksStr));
+                    continue;
+                }
+            }
+
+            String normalizedDiff = "MEDIUM";
+            if (!diff.isBlank()) {
+                normalizedDiff = diff.trim().toUpperCase(Locale.ROOT);
+                if (!VALID_DIFFICULTIES.contains(normalizedDiff)) {
+                    errors.add(new QuestionBankDto.ImportRowError(displayRow, "difficulty must be EASY, MEDIUM, or HARD (got: " + diff + ")"));
                     continue;
                 }
             }
@@ -275,7 +314,7 @@ public class QuestionBankService {
             }
 
             QuestionBankDto.QuestionRequest qReq = new QuestionBankDto.QuestionRequest(
-                    qText, optA, optB, optC, optD, correct, marks, 0, diff, expl
+                    qText, optA, optB, optC, optD, correct, marks, negativeMarks, normalizedDiff, expl
             );
             validToSave.add(buildQuestion(qb, qReq, hash));
         }
@@ -304,6 +343,10 @@ public class QuestionBankService {
     public QuestionBankDto.BankSummary submitToAdmin(AuthenticatedUser principal, Long bankId) {
         QuestionBank qb = findBankOrThrow(bankId);
         eventAccessGuard.assertEventAccess(principal, qb.getEvent().getId());
+        assertEditable(qb);
+        if (!"DRAFT".equals(qb.getStatus()) && !"REJECTED".equals(qb.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Question bank is already " + qb.getStatus());
+        }
         if (questionRepository.countByQuestionBankId(bankId) == 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot submit an empty question bank");
         }
@@ -319,7 +362,11 @@ public class QuestionBankService {
 
     @Transactional
     public QuestionBankDto.BankSummary adminApprove(AuthenticatedUser admin, Long bankId, String remarks) {
+        requireAdmin(admin);
         QuestionBank qb = findBankOrThrow(bankId);
+        if ("APPROVED".equals(qb.getStatus())) {
+            return toSummary(qb);
+        }
         if (questionRepository.countByQuestionBankId(bankId) == 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot approve an empty question bank");
         }
@@ -336,10 +383,14 @@ public class QuestionBankService {
 
     @Transactional
     public QuestionBankDto.BankSummary adminReject(AuthenticatedUser admin, Long bankId, String remarks) {
+        requireAdmin(admin);
         if (remarks == null || remarks.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Rejection remarks are required");
         }
         QuestionBank qb = findBankOrThrow(bankId);
+        if (qb.isLocked()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cannot reject a locked question bank used by an examination");
+        }
         String from = qb.getStatus();
         qb.setStatus("REJECTED");
         qb.setAdminNotes(remarks.trim());
@@ -353,10 +404,14 @@ public class QuestionBankService {
 
     @Transactional
     public QuestionBankDto.BankSummary adminRequestChanges(AuthenticatedUser admin, Long bankId, String remarks) {
+        requireAdmin(admin);
         if (remarks == null || remarks.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Change request remarks are required");
         }
         QuestionBank qb = findBankOrThrow(bankId);
+        if (qb.isLocked()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cannot request changes for a locked question bank used by an examination");
+        }
         String from = qb.getStatus();
         qb.setStatus("DRAFT");
         qb.setAdminNotes(remarks.trim());
@@ -367,9 +422,75 @@ public class QuestionBankService {
         return toSummary(qb);
     }
 
+    private void authorizeBankAccess(AuthenticatedUser principal, QuestionBank qb) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        if ("ADMIN".equals(principal.role())) {
+            return;
+        }
+        if ("TEAM_LEAD".equals(principal.role())) {
+            eventAccessGuard.assertEventAccess(principal, qb.getEvent().getId());
+            return;
+        }
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to access this question bank");
+    }
+
+    private void requireAdmin(AuthenticatedUser admin) {
+        if (admin == null || !"ADMIN".equals(admin.role())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Administrator access required");
+        }
+    }
+
     private void assertEditable(QuestionBank qb) {
         if (qb.isLocked() || "APPROVED".equals(qb.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Approved or locked question banks cannot be modified");
+        }
+    }
+
+    private void validateQuestionRequest(QuestionBankDto.QuestionRequest req) {
+        normalizeOption(req.correctOption());
+        normalizeDifficulty(req.difficulty());
+        if (req.marks() != null && req.negativeMarks() != null && req.negativeMarks() > req.marks()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Negative marks cannot exceed question marks");
+        }
+    }
+
+    private String normalizeDifficulty(String difficulty) {
+        if (difficulty == null || difficulty.isBlank()) return "MEDIUM";
+        String norm = difficulty.trim().toUpperCase(Locale.ROOT);
+        if (!VALID_DIFFICULTIES.contains(norm)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Difficulty must be EASY, MEDIUM, or HARD");
+        }
+        return norm;
+    }
+
+    private void validateImportFileSignature(String fileType, byte[] bytes) {
+        if ("XLSX".equals(fileType)) {
+            if (bytes.length < 4 || bytes[0] != 0x50 || bytes[1] != 0x4B || bytes[2] != 0x03 || bytes[3] != 0x04) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid XLSX file signature");
+            }
+        } else {
+            for (int i = 0; i < Math.min(bytes.length, 4096); i++) {
+                if (bytes[i] == 0x00) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid CSV file content");
+                }
+            }
+        }
+    }
+
+    private void validateRequiredHeaders(Map<String, Integer> headerMap) {
+        boolean hasQuestion = headerMap.containsKey("question") || headerMap.containsKey("questiontext");
+        boolean hasA = headerMap.containsKey("optiona") || headerMap.containsKey("a");
+        boolean hasB = headerMap.containsKey("optionb") || headerMap.containsKey("b");
+        boolean hasC = headerMap.containsKey("optionc") || headerMap.containsKey("c");
+        boolean hasD = headerMap.containsKey("optiond") || headerMap.containsKey("d");
+        boolean hasCorrect = headerMap.containsKey("correctoption") || headerMap.containsKey("correct") || headerMap.containsKey("answer");
+        if (!hasQuestion || !hasA || !hasB || !hasC || !hasD || !hasCorrect) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Missing required columns. Expected: question, optionA, optionB, optionC, optionD, correctOption"
+            );
         }
     }
 
@@ -386,7 +507,7 @@ public class QuestionBankService {
         q.setCorrectOption(normalizeOption(req.correctOption()));
         q.setMarks(req.marks() != null ? req.marks() : 1);
         q.setNegativeMarks(req.negativeMarks() != null ? req.negativeMarks() : 0);
-        q.setDifficulty(req.difficulty() != null && !req.difficulty().isBlank() ? req.difficulty().trim().toUpperCase() : "MEDIUM");
+        q.setDifficulty(normalizeDifficulty(req.difficulty()));
         q.setExplanation(req.explanation());
         addOptions(q, req.optionA(), req.optionB(), req.optionC(), req.optionD());
         return q;
@@ -408,7 +529,7 @@ public class QuestionBankService {
     }
 
     private String normalizeOption(String opt) {
-        String norm = opt != null ? opt.trim().toUpperCase() : "";
+        String norm = opt != null ? opt.trim().toUpperCase(Locale.ROOT) : "";
         if (!VALID_OPTIONS.contains(norm)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "correctOption must be A, B, C, or D");
         }
@@ -428,7 +549,7 @@ public class QuestionBankService {
 
     private String hashQuestion(String text) {
         try {
-            String normalized = text.trim().toLowerCase().replaceAll("\\s+", " ");
+            String normalized = text.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] digest = md.digest(normalized.getBytes(StandardCharsets.UTF_8));
             StringBuilder hex = new StringBuilder();
@@ -441,10 +562,10 @@ public class QuestionBankService {
         }
     }
 
-    private List<List<String>> parseXlsxRows(MultipartFile file) {
+    private List<List<String>> parseXlsxRows(byte[] bytes) {
         List<List<String>> result = new ArrayList<>();
         DataFormatter fmt = new DataFormatter();
-        try (Workbook wb = new XSSFWorkbook(file.getInputStream())) {
+        try (Workbook wb = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
             Sheet sheet = wb.getSheetAt(0);
             for (Row row : sheet) {
                 List<String> cols = new ArrayList<>();
@@ -456,20 +577,20 @@ public class QuestionBankService {
                 result.add(cols);
             }
         } catch (Exception ex) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Failed to parse XLSX file: " + ex.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Failed to parse XLSX file");
         }
         return result;
     }
 
-    private List<List<String>> parseCsvRows(MultipartFile file) {
+    private List<List<String>> parseCsvRows(byte[] bytes) {
         List<List<String>> result = new ArrayList<>();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8))) {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {
                 result.add(parseCsvLine(line));
             }
         } catch (Exception ex) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Failed to parse CSV file: " + ex.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Failed to parse CSV file");
         }
         return result;
     }
@@ -509,7 +630,23 @@ public class QuestionBankService {
         return "";
     }
 
+    private List<QuestionBankDto.BankSummary> toSummaries(List<QuestionBank> banks) {
+        if (banks.isEmpty()) return List.of();
+        List<Long> ids = banks.stream().map(QuestionBank::getId).toList();
+        Map<Long, Long> counts = new HashMap<>();
+        for (Object[] row : questionRepository.countByQuestionBankIdIn(ids)) {
+            counts.put(((Number) row[0]).longValue(), ((Number) row[1]).longValue());
+        }
+        return banks.stream()
+                .map(qb -> toSummaryWithCount(qb, counts.getOrDefault(qb.getId(), 0L)))
+                .toList();
+    }
+
     private QuestionBankDto.BankSummary toSummary(QuestionBank qb) {
+        return toSummaryWithCount(qb, questionRepository.countByQuestionBankId(qb.getId()));
+    }
+
+    private QuestionBankDto.BankSummary toSummaryWithCount(QuestionBank qb, long count) {
         return new QuestionBankDto.BankSummary(
                 qb.getId(),
                 qb.getEvent().getId(),
@@ -519,7 +656,7 @@ public class QuestionBankService {
                 qb.getStatus(),
                 qb.getAdminNotes(),
                 qb.isLocked(),
-                questionRepository.countByQuestionBankId(qb.getId()),
+                count,
                 qb.getCreatedBy().getUsername(),
                 qb.getCreatedAt(),
                 qb.getUpdatedAt()

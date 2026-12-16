@@ -9,17 +9,23 @@ import com.bhc.bootfeet.repository.AdminRepository;
 import com.bhc.bootfeet.repository.EventRepository;
 import com.bhc.bootfeet.repository.RoleRepository;
 import com.bhc.bootfeet.repository.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 
 @Component
 public class DataSeeder implements CommandLineRunner {
+
+    private static final Logger log = LoggerFactory.getLogger(DataSeeder.class);
 
     private final AdminRepository adminRepository;
     private final EventRepository eventRepository;
@@ -27,14 +33,17 @@ public class DataSeeder implements CommandLineRunner {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
 
-    @Value("${app.admin.default-username}")
+    @Value("${app.admin.default-username:admin}")
     private String defaultUsername;
 
-    @Value("${app.admin.default-email}")
+    @Value("${app.admin.default-email:}")
     private String defaultEmail;
 
-    @Value("${app.admin.default-password}")
+    @Value("${app.admin.default-password:}")
     private String defaultPassword;
+
+    @Value("${app.admin.force-password-change-on-seed:true}")
+    private boolean forcePasswordChangeOnSeed;
 
     public DataSeeder(
             AdminRepository adminRepository,
@@ -51,30 +60,76 @@ public class DataSeeder implements CommandLineRunner {
 
     @Override
     public void run(String... args) {
+        seedRoles();
+        seedInitialAdminSafely();
+        seedOfficialEvents();
+    }
+
+    private void seedRoles() {
         for (RoleName rn : RoleName.values()) {
-            roleRepository.findByName(rn).orElseGet(() -> roleRepository.save(new Role(rn)));
+            if (roleRepository.findByName(rn).isEmpty()) {
+                try {
+                    roleRepository.save(new Role(rn));
+                } catch (DataIntegrityViolationException ignored) {
+                    // Another replica inserted the role concurrently
+                }
+            }
+        }
+    }
+
+    private void seedInitialAdminSafely() {
+        if (userRepository.existsByRoleName(RoleName.ADMIN)) {
+            return;
+        }
+
+        String username = (defaultUsername == null || defaultUsername.isBlank()) ? "admin" : defaultUsername.trim();
+        Optional<User> existingByUsername = userRepository.findByUsernameIgnoreCase(username);
+        if (existingByUsername.isPresent()) {
+            return;
+        }
+
+        if (defaultPassword == null || defaultPassword.isBlank()) {
+            throw new IllegalStateException(
+                    "No ADMIN account exists and ADMIN_DEFAULT_PASSWORD is not configured for initial provisioning"
+            );
+        }
+        if (defaultPassword.length() < 10) {
+            throw new IllegalStateException("ADMIN_DEFAULT_PASSWORD must be at least 10 characters long");
+        }
+        if (defaultEmail == null || defaultEmail.isBlank()) {
+            throw new IllegalStateException("ADMIN_DEFAULT_EMAIL must be configured for initial admin provisioning");
         }
 
         Role adminRole = roleRepository.findByName(RoleName.ADMIN).orElseThrow();
         String encodedPassword = passwordEncoder.encode(defaultPassword);
+        String normalizedEmail = defaultEmail.trim().toLowerCase();
 
-        User adminUser = userRepository.findByUsernameIgnoreCase(defaultUsername).orElseGet(User::new);
-        adminUser.setUsername(defaultUsername);
-        adminUser.setEmail(defaultEmail);
-        adminUser.setPasswordHash(encodedPassword);
-        adminUser.setRole(adminRole);
-        adminUser.setActive(true);
-        adminUser.setMustChangePassword(false);
-        adminUser = userRepository.save(adminUser);
+        try {
+            User adminUser = new User();
+            adminUser.setUsername(username);
+            adminUser.setEmail(normalizedEmail);
+            adminUser.setPasswordHash(encodedPassword);
+            adminUser.setRole(adminRole);
+            adminUser.setActive(true);
+            adminUser.setMustChangePassword(forcePasswordChangeOnSeed);
+            adminUser = userRepository.save(adminUser);
 
-        Admin admin = adminRepository.findByUsername(defaultUsername).orElseGet(Admin::new);
-        admin.setUsername(defaultUsername);
-        admin.setEmail(defaultEmail);
-        admin.setPasswordHash(encodedPassword);
-        admin.setRole("ADMIN");
-        admin.setUser(adminUser);
-        adminRepository.save(admin);
+            if (adminRepository.findByUsername(username).isEmpty()) {
+                Admin admin = new Admin();
+                admin.setUsername(username);
+                admin.setEmail(normalizedEmail);
+                admin.setPasswordHash(encodedPassword);
+                admin.setRole("ADMIN");
+                admin.setUser(adminUser);
+                adminRepository.save(admin);
+            }
+            log.info("Provisioned initial administrator account '{}'", username);
+        } catch (DataIntegrityViolationException ignored) {
+            log.info("Administrator account already provisioned by another instance");
+        }
+    }
 
+    private void seedOfficialEvents() {
         LocalDate eventDate = LocalDate.of(2027, 1, 20);
         String venue = "CS Block, Bishop Heber College, Trichy";
         String mapLink = "https://maps.google.com/?q=Bishop+Heber+College+Trichy";
@@ -125,7 +180,11 @@ public class DataSeeder implements CommandLineRunner {
 
         for (Event candidate : officialEvents) {
             if (eventRepository.findByTitleIgnoreCase(candidate.getTitle()).isEmpty()) {
-                eventRepository.save(candidate);
+                try {
+                    eventRepository.save(candidate);
+                } catch (DataIntegrityViolationException ignored) {
+                    // Concurrent replica startup
+                }
             }
         }
     }

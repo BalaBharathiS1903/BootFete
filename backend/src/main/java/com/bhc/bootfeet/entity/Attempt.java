@@ -11,11 +11,11 @@ public class Attempt {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @ManyToOne(fetch = FetchType.EAGER, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "test_id", nullable = false)
     private ExamTest test;
 
-    @ManyToOne(fetch = FetchType.EAGER, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "student_id", nullable = false)
     private Student student;
 
@@ -33,6 +33,12 @@ public class Attempt {
 
     @Column(name = "violation_count", nullable = false)
     private int violationCount = 0;
+
+    @Column(name = "active_guard", length = 50)
+    private String activeGuard;
+
+    @Version
+    private Long version = 0L;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -57,4 +63,9 @@ public class Attempt {
 
     public int getViolationCount() { return violationCount; }
     public void setViolationCount(int violationCount) { this.violationCount = violationCount; }
+
+    public String getActiveGuard() { return activeGuard; }
+    public void setActiveGuard(String activeGuard) { this.activeGuard = activeGuard; }
+
+    public Long getVersion() { return version; }
 }

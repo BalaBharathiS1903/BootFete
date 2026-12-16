@@ -1,15 +1,19 @@
 package com.bhc.bootfeet;
 
 import com.bhc.bootfeet.entity.Event;
+import com.bhc.bootfeet.entity.User;
 import com.bhc.bootfeet.repository.EventRepository;
+import com.bhc.bootfeet.repository.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -35,6 +39,15 @@ class FullSystemWorkflowTest {
     @Autowired
     private EventRepository eventRepository;
 
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+
+    @Value("${app.admin.default-password}")
+    private String adminPassword;
+
     private String loginAndGetToken(String username, String password) throws Exception {
         MvcResult res = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -46,7 +59,7 @@ class FullSystemWorkflowTest {
 
     @Test
     void fullWorkflowFromTeamLeadIsolationToProctoredExam() throws Exception {
-        String adminToken = loginAndGetToken("admin", "Bala@bhc_4181");
+        String adminToken = loginAndGetToken("admin", adminPassword);
         List<Event> events = eventRepository.findAll();
         assertThat(events.size()).isGreaterThanOrEqualTo(8);
         Long event1Id = events.get(0).getId();
@@ -59,7 +72,15 @@ class FullSystemWorkflowTest {
                         .content("{\"name\":\"Dr. KMA\",\"username\":\"dr_kma\",\"email\":\"kma@bhc.edu.in\",\"password\":\"LeadPass@123\",\"eventIds\":[" + event1Id + "]}"))
                 .andExpect(status().isCreated());
 
-        String tlToken = loginAndGetToken("dr_kma", "LeadPass@123");
+        String tlTempToken = loginAndGetToken("dr_kma", "LeadPass@123");
+        // Team Lead must change temporary password before accessing resources
+        MvcResult tlPwdChange = mockMvc.perform(post("/api/auth/change-password")
+                        .header("Authorization", "Bearer " + tlTempToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentPassword\":\"LeadPass@123\",\"newPassword\":\"LeadPass@456!\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String tlToken = objectMapper.readTree(tlPwdChange.getResponse().getContentAsString()).get("token").asText();
 
         // 2. Team Lead event isolation: event2Id must be forbidden
         mockMvc.perform(get("/api/team-lead/verifications")
@@ -118,7 +139,7 @@ class FullSystemWorkflowTest {
                         .header("Authorization", "Bearer " + tlToken))
                 .andExpect(status().isForbidden());
 
-        // 5. Student registers, Team Lead forwards, Admin approves -> provisions Student Portal credentials
+        // 5. Student registers, Team Lead forwards, Admin approves -> provisions Student Portal credentials without leaking tempPassword
         mockMvc.perform(post("/api/public/registrations")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"Test Student\",\"registerNo\":\"25MCA999\",\"college\":\"BHC\",\"department\":\"MCA\",\"year\":\"II MCA\",\"email\":\"student999@bhc.edu.in\",\"phone\":\"9876543210\",\"eventIds\":[" + event1Id + "]}"))
@@ -139,23 +160,42 @@ class FullSystemWorkflowTest {
                 .andExpect(status().isOk())
                 .andReturn();
         JsonNode approveJson = objectMapper.readTree(approveRes.getResponse().getContentAsString());
+        assertThat(approveJson.has("tempPassword")).isFalse();
         String studentUsername = approveJson.get("portalUsername").asText();
-        String tempPass = approveJson.get("tempPassword").asText();
 
-        // 6. Student logs in once with OTP; reusing same OTP fails; logout issues new OTP
-        String studentToken = loginAndGetToken(studentUsername, tempPass);
+        // Simulate reading emailed OTP in test environment, then test single-use OTP & logout revocation
+        String firstOtp = "OtpFirst#2027";
+        User studentUser = userRepository.findByUsernameIgnoreCase(studentUsername).orElseThrow();
+        studentUser.setPasswordHash(passwordEncoder.encode(firstOtp));
+        studentUser.setOtpConsumed(false);
+        userRepository.save(studentUser);
+
+        String studentToken = loginAndGetToken(studentUsername, firstOtp);
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"" + studentUsername + "\",\"password\":\"" + tempPass + "\"}"))
+                        .content("{\"username\":\"" + studentUsername + "\",\"password\":\"" + firstOtp + "\"}"))
                 .andExpect(status().isUnauthorized());
 
         mockMvc.perform(post("/api/auth/logout")
                         .header("Authorization", "Bearer " + studentToken))
                 .andExpect(status().isOk());
 
+        // Old token must be rejected after logout
+        mockMvc.perform(get("/api/student/dashboard")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isUnauthorized());
+
+        // Simulate student signing in with the newly issued OTP
+        String secondOtp = "OtpSecond#2027";
+        studentUser = userRepository.findByUsernameIgnoreCase(studentUsername).orElseThrow();
+        studentUser.setPasswordHash(passwordEncoder.encode(secondOtp));
+        studentUser.setOtpConsumed(false);
+        userRepository.save(studentUser);
+        String activeStudentToken = loginAndGetToken(studentUsername, secondOtp);
+
         // Student cannot start examination before Admin starts it
         mockMvc.perform(post("/api/student/tests/" + testId + "/start")
-                        .header("Authorization", "Bearer " + studentToken))
+                        .header("Authorization", "Bearer " + activeStudentToken))
                 .andExpect(status().isForbidden());
 
         // Admin schedules and starts examination -> LIVE
@@ -172,7 +212,7 @@ class FullSystemWorkflowTest {
                 .andExpect(jsonPath("$.status").value("LIVE"));
 
         MvcResult startRes = mockMvc.perform(post("/api/student/tests/" + testId + "/start")
-                        .header("Authorization", "Bearer " + studentToken))
+                        .header("Authorization", "Bearer " + activeStudentToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.questions[0].correctOption").doesNotExist())
                 .andReturn();
@@ -187,7 +227,7 @@ class FullSystemWorkflowTest {
                 .andExpect(jsonPath("$.status").value("PAUSED"));
 
         mockMvc.perform(put("/api/student/attempts/" + attemptId + "/answer")
-                        .header("Authorization", "Bearer " + studentToken)
+                        .header("Authorization", "Bearer " + activeStudentToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"questionId\":" + questionId + ",\"selectedOption\":\"B\"}"))
                 .andExpect(status().isLocked());
@@ -198,7 +238,7 @@ class FullSystemWorkflowTest {
                 .andExpect(jsonPath("$.status").value("LIVE"));
 
         mockMvc.perform(put("/api/student/attempts/" + attemptId + "/answer")
-                        .header("Authorization", "Bearer " + studentToken)
+                        .header("Authorization", "Bearer " + activeStudentToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"questionId\":" + questionId + ",\"selectedOption\":\"B\"}"))
                 .andExpect(status().isOk());
@@ -211,19 +251,25 @@ class FullSystemWorkflowTest {
                 .andExpect(jsonPath("$.joinedCount").value(1))
                 .andExpect(jsonPath("$.inProgressCount").value(1));
 
-        // Admin ends exam (auto-submits active attempt) & publishes results
+        // Admin ends exam (auto-submits active attempt); student cannot view unpublished LIVE result yet
         mockMvc.perform(post("/api/admin/tests/" + testId + "/end")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("COMPLETED"));
 
+        mockMvc.perform(get("/api/student/results")
+                        .header("Authorization", "Bearer " + activeStudentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        // Admin publishes results -> Student can now view score
         mockMvc.perform(post("/api/admin/tests/" + testId + "/publish-results")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.resultsPublished").value(true));
 
         mockMvc.perform(get("/api/student/results")
-                        .header("Authorization", "Bearer " + studentToken))
+                        .header("Authorization", "Bearer " + activeStudentToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].score").value(2));
 

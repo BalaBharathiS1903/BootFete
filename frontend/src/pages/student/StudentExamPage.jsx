@@ -1,30 +1,117 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Clock, PauseCircle, ShieldAlert } from 'lucide-react';
 import { api } from '../../api/client';
 import StudentLayout from '../../components/student/StudentLayout';
+
+const VIOLATION_COOLDOWN_MS = 2500;
 
 export default function StudentExamPage() {
   const { testId } = useParams();
   const navigate = useNavigate();
   const [session, setSession] = useState(null);
   const [answers, setAnswers] = useState({});
-  const [remaining, setRemaining] = useState(0);
+  const [remaining, setRemaining] = useState(null);
   const [paused, setPaused] = useState(false);
   const [result, setResult] = useState(null);
   const [warning, setWarning] = useState('');
   const [error, setError] = useState('');
+  const [saveStatus, setSaveStatus] = useState('idle');
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+
   const attemptIdRef = useRef(null);
+  const submittingRef = useRef(false);
+  const lastViolationAtRef = useRef(0);
+  const pendingSavesRef = useRef({});
+
+  const storageKey = (attemptId) => `bootfeet_exam_answers_${attemptId}`;
+
+  const persistAnswerToServer = useCallback(async (attemptId, questionId, optionKey) => {
+    setSaveStatus('saving');
+    try {
+      const { data } = await api.put(`/student/attempts/${attemptId}/answer`, {
+        questionId,
+        selectedOption: optionKey
+      });
+      delete pendingSavesRef.current[questionId];
+      if (Object.keys(pendingSavesRef.current).length === 0) {
+        setSaveStatus('saved');
+      }
+      if (data.autoSubmitted && data.result) {
+        setResult(data.result);
+      }
+      return true;
+    } catch (err) {
+      if (err.response?.status === 423) {
+        setPaused(true);
+      }
+      pendingSavesRef.current[questionId] = optionKey;
+      setSaveStatus('error');
+      return false;
+    }
+  }, []);
+
+  const flushPendingAnswers = useCallback(async () => {
+    const attemptId = attemptIdRef.current;
+    if (!attemptId) return;
+    const entries = Object.entries(pendingSavesRef.current);
+    for (const [qId, opt] of entries) {
+      await persistAnswerToServer(attemptId, Number(qId), opt);
+    }
+  }, [persistAnswerToServer]);
+
+  const handleSubmit = useCallback(async () => {
+    if (!attemptIdRef.current || submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setSubmitError('');
+
+    try {
+      await flushPendingAnswers();
+      const { data } = await api.post(`/student/attempts/${attemptIdRef.current}/submit`);
+      sessionStorage.removeItem(storageKey(attemptIdRef.current));
+      setResult(data);
+    } catch (err) {
+      setSubmitError(err.response?.data?.error || 'Failed to submit examination. Please check your connection and retry.');
+      submittingRef.current = false;
+    } finally {
+      setSubmitting(false);
+    }
+  }, [flushPendingAnswers]);
 
   useEffect(() => {
     api
       .post(`/student/tests/${testId}/start`)
       .then((res) => {
-        setSession(res.data);
-        setAnswers(res.data.savedAnswers || {});
-        setRemaining(res.data.remainingSeconds || 0);
-        setPaused(res.data.testStatus === 'PAUSED');
-        attemptIdRef.current = res.data.attemptId;
+        const data = res.data;
+        const attemptId = data.attemptId;
+        attemptIdRef.current = attemptId;
+
+        let mergedAnswers = { ...(data.savedAnswers || {}) };
+        try {
+          const cached = sessionStorage.getItem(storageKey(attemptId));
+          if (cached) {
+            const parsed = JSON.parse(cached);
+            Object.entries(parsed).forEach(([qId, opt]) => {
+              if (!mergedAnswers[qId] || mergedAnswers[qId] !== opt) {
+                mergedAnswers[qId] = opt;
+                pendingSavesRef.current[Number(qId)] = opt;
+              }
+            });
+          }
+        } catch {
+          // ignore storage parse failure
+        }
+
+        setSession(data);
+        setAnswers(mergedAnswers);
+        setRemaining(typeof data.remainingSeconds === 'number' ? data.remainingSeconds : 0);
+        setPaused(data.testStatus === 'PAUSED');
+
+        if (Object.keys(pendingSavesRef.current).length > 0) {
+          flushPendingAnswers();
+        }
         if (document.documentElement.requestFullscreen) {
           document.documentElement.requestFullscreen().catch(() => {});
         }
@@ -32,17 +119,13 @@ export default function StudentExamPage() {
       .catch((err) => {
         setError(err.response?.data?.error || 'Your examination has not started yet. Please wait for the administrator to start the test.');
       });
-  }, [testId]);
+  }, [testId, flushPendingAnswers]);
 
   useEffect(() => {
     if (!session || result || paused) return undefined;
     const timer = setInterval(() => {
       setRemaining((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          handleSubmit();
-          return 0;
-        }
+        if (prev === null || prev <= 0) return 0;
         return prev - 1;
       });
     }, 1000);
@@ -50,29 +133,44 @@ export default function StudentExamPage() {
   }, [session, result, paused]);
 
   useEffect(() => {
+    if (session && !result && !paused && remaining === 0) {
+      handleSubmit();
+    }
+  }, [remaining, session, result, paused, handleSubmit]);
+
+  useEffect(() => {
     if (!session || result) return undefined;
     const poll = setInterval(async () => {
       if (!attemptIdRef.current) return;
       try {
         const { data } = await api.get(`/student/attempts/${attemptIdRef.current}/status`);
-        setPaused(data.testStatus === 'PAUSED');
+        const isNowPaused = data.testStatus === 'PAUSED';
+        setPaused(isNowPaused);
         if (typeof data.remainingSeconds === 'number') {
           setRemaining(data.remainingSeconds);
         }
         if (data.attemptStatus !== 'IN_PROGRESS' && data.result) {
+          sessionStorage.removeItem(storageKey(attemptIdRef.current));
           setResult(data.result);
+        } else if (!isNowPaused && Object.keys(pendingSavesRef.current).length > 0) {
+          flushPendingAnswers();
         }
       } catch {
         // ignore transient poll errors
       }
     }, 5000);
     return () => clearInterval(poll);
-  }, [session, result]);
+  }, [session, result, flushPendingAnswers]);
 
   useEffect(() => {
     if (!session || result || !session.proctoringEnabled || paused) return undefined;
     const reportViolation = async (type, details) => {
       if (!attemptIdRef.current) return;
+      const now = Date.now();
+      if (now - lastViolationAtRef.current < VIOLATION_COOLDOWN_MS) {
+        return;
+      }
+      lastViolationAtRef.current = now;
       try {
         const { data } = await api.post(`/student/attempts/${attemptIdRef.current}/violations`, {
           violationType: type,
@@ -82,6 +180,7 @@ export default function StudentExamPage() {
           `Proctoring warning (${data.violationCount}/${data.maxViolations}): ${type.replace('_', ' ')}`
         );
         if (data.disqualified && data.result) {
+          sessionStorage.removeItem(storageKey(attemptIdRef.current));
           setResult(data.result);
         }
       } catch {
@@ -144,33 +243,26 @@ export default function StudentExamPage() {
   }, [session, result]);
 
   const handleSelect = async (questionId, optionKey) => {
-    if (paused) return;
-    setAnswers((prev) => ({ ...prev, [questionId]: optionKey }));
+    if (paused || submitting) return;
+    setAnswers((prev) => {
+      const next = { ...prev, [questionId]: optionKey };
+      if (attemptIdRef.current) {
+        try {
+          sessionStorage.setItem(storageKey(attemptIdRef.current), JSON.stringify(next));
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+      return next;
+    });
     if (!session) return;
-    try {
-      const { data } = await api.put(`/student/attempts/${session.attemptId}/answer`, {
-        questionId,
-        selectedOption: optionKey
-      });
-      if (data.autoSubmitted && data.result) {
-        setResult(data.result);
-      }
-    } catch (err) {
-      if (err.response?.status === 423) {
-        setPaused(true);
-      }
-    }
-  };
-
-  const handleSubmit = async () => {
-    if (!attemptIdRef.current) return;
-    const { data } = await api.post(`/student/attempts/${attemptIdRef.current}/submit`);
-    setResult(data);
+    await persistAnswerToServer(session.attemptId, questionId, optionKey);
   };
 
   const formatTime = (sec) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
+    const safe = Math.max(0, sec || 0);
+    const m = Math.floor(safe / 60);
+    const s = safe % 60;
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
@@ -199,12 +291,20 @@ export default function StudentExamPage() {
           <h1 className="font-display font-extrabold text-3xl text-[#1E293B]">
             {result.attemptStatus === 'DISQUALIFIED' ? 'Test Disqualified' : 'Test Submitted'}
           </h1>
-          <div className="text-4xl font-display font-extrabold text-[#3B82F6]">
-            {result.score} / {result.totalMarks}
-          </div>
-          <p className="text-sm text-[#64748B]">
-            Correct: {result.correctCount} · Wrong: {result.wrongCount} · Unanswered: {result.unansweredCount} · Violations: {result.violationCount}
-          </p>
+          {result.resultsPublished === false ? (
+            <div className="bg-[#DCE8F7] text-[#1E293B] px-5 py-4 rounded-2xl text-sm font-semibold">
+              Your responses have been saved and recorded. Scores will be displayed once results are published by the Administrator.
+            </div>
+          ) : (
+            <>
+              <div className="text-4xl font-display font-extrabold text-[#3B82F6]">
+                {result.score} / {result.totalMarks}
+              </div>
+              <p className="text-sm text-[#64748B]">
+                Correct: {result.correctCount} · Wrong: {result.wrongCount} · Unanswered: {result.unansweredCount} · Violations: {result.violationCount}
+              </p>
+            </>
+          )}
           <button
             type="button"
             onClick={() => navigate('/student/dashboard')}
@@ -221,6 +321,15 @@ export default function StudentExamPage() {
             <div>
               <span className="text-xs font-bold uppercase text-[#3B82F6]">{session.testMode} MODE</span>
               <h1 className="font-display font-bold text-xl text-[#1E293B]">{session.testTitle}</h1>
+              {saveStatus !== 'idle' && (
+                <div className={`text-[11px] font-semibold mt-0.5 ${saveStatus === 'error' ? 'text-red-600' : 'text-[#64748B]'}`}>
+                  {saveStatus === 'saving'
+                    ? 'Saving answer...'
+                    : saveStatus === 'error'
+                    ? 'Connection issue — retrying unsaved answer...'
+                    : 'All answers synced'}
+                </div>
+              )}
             </div>
             <div className="flex items-center gap-3">
               <span className="inline-flex items-center gap-1.5 bg-[#DCE8F7] text-[#1E293B] px-4 py-2 rounded-full text-sm font-mono font-bold">
@@ -228,14 +337,28 @@ export default function StudentExamPage() {
               </span>
               <button
                 type="button"
-                disabled={paused}
+                disabled={paused || submitting}
                 onClick={handleSubmit}
                 className="bg-[#1E293B] text-white text-xs font-bold px-5 py-2.5 rounded-full hover:bg-slate-800 disabled:opacity-50"
               >
-                Submit Test
+                {submitting ? 'Submitting...' : 'Submit Test'}
               </button>
             </div>
           </div>
+
+          {submitError && (
+            <div className="bg-red-50 border border-red-200 text-red-800 px-5 py-3 rounded-2xl text-xs font-bold flex items-center justify-between gap-3">
+              <span>{submitError}</span>
+              <button
+                type="button"
+                onClick={handleSubmit}
+                disabled={submitting}
+                className="bg-red-700 text-white px-4 py-1.5 rounded-full text-xs"
+              >
+                Retry Submit
+              </button>
+            </div>
+          )}
 
           {paused && (
             <div className="bg-amber-50 border border-amber-300 text-amber-900 px-5 py-4 rounded-2xl text-sm font-bold flex items-center gap-3">

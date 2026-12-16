@@ -13,6 +13,7 @@ public record PayLookupResponse(
         String upiName,
         String qrImageUrl,
         String utrNumber,
+        boolean screenshotUploaded,
         String paymentScreenshotUrl,
         String rejectionReason,
         List<RegistrationResponse.EventSummary> events

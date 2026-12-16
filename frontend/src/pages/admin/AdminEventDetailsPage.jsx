@@ -4,8 +4,9 @@ import {
   ArrowLeft, Banknote, Check, Download, Image as ImageIcon,
   Mail, MoreVertical, Pencil, Search, Trash2, X, XCircle
 } from 'lucide-react';
-import { api, BACKEND_ORIGIN } from '../../api/client';
+import { api } from '../../api/client';
 import AdminLayout from '../../components/admin/AdminLayout';
+import ProtectedScreenshotModal from '../../components/common/ProtectedScreenshotModal';
 
 const STATUS_TABS = [
   { label: 'All', value: '' },
@@ -77,55 +78,79 @@ export default function AdminEventDetailsPage() {
 
   const handleApprove = async (id) => {
     setOpenMenuId(null);
-    await api.patch(`/admin/registrations/${id}/approve`);
-    showToast('Payment approved and confirmation email queued.');
-    loadData();
+    try {
+      await api.patch(`/admin/registrations/${id}/approve`);
+      showToast('Payment approved and confirmation email queued.');
+      loadData();
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Failed to approve payment.');
+    }
   };
 
   const handleMarkCash = async (id) => {
     setOpenMenuId(null);
     if (!window.confirm('Mark this registration as paid by CASH?')) return;
-    await api.patch(`/admin/registrations/${id}/mark-cash`);
-    showToast('Marked as CASH paid and confirmation email queued.');
-    loadData();
+    try {
+      await api.patch(`/admin/registrations/${id}/mark-cash`);
+      showToast('Marked as CASH paid and confirmation email queued.');
+      loadData();
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Failed to mark cash paid.');
+    }
   };
 
   const handleReject = async (id) => {
     setOpenMenuId(null);
     const reason = window.prompt('Rejection reason (optional):', 'Invalid or unmatched UTR');
     if (reason === null) return;
-    await api.patch(`/admin/registrations/${id}/reject`, { reason });
-    showToast('Payment rejected.');
-    loadData();
+    try {
+      await api.patch(`/admin/registrations/${id}/reject`, { reason });
+      showToast('Payment rejected.');
+      loadData();
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Failed to reject payment.');
+    }
   };
 
   const handleResendEmail = async (id) => {
     setOpenMenuId(null);
-    const { data } = await api.post(`/admin/registrations/${id}/resend-email`);
-    showToast(data.message || 'Confirmation email queued.');
+    try {
+      const { data } = await api.post(`/admin/registrations/${id}/resend-email`);
+      showToast(data.message || 'Confirmation email queued.');
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Failed to resend email.');
+    }
   };
 
   const handleSaveEdit = async (e) => {
     e.preventDefault();
-    await api.put(`/admin/registrations/${editing.id}`, {
-      name: editing.name,
-      college: editing.college || '',
-      department: editing.department,
-      year: editing.year,
-      email: editing.email,
-      phone: editing.phone
-    });
-    setEditing(null);
-    showToast('Participant details updated.');
-    loadData();
+    try {
+      await api.put(`/admin/registrations/${editing.id}`, {
+        name: editing.name,
+        college: editing.college || '',
+        department: editing.department,
+        year: editing.year,
+        email: editing.email,
+        phone: editing.phone
+      });
+      setEditing(null);
+      showToast('Participant details updated.');
+      loadData();
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Failed to update participant.');
+    }
   };
 
   const handleDelete = async (id) => {
     setOpenMenuId(null);
     if (!window.confirm('Delete this registration?')) return;
-    await api.delete(`/admin/registrations/${id}`);
-    showToast('Registration deleted.');
-    loadData();
+    try {
+      await api.delete(`/admin/registrations/${id}`);
+      showToast('Registration deleted.');
+      loadData();
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Failed to delete registration.');
+    }
   };
 
   const handleExport = async () => {
@@ -296,7 +321,7 @@ export default function AdminEventDetailsPage() {
                   {r.paymentScreenshotUrl && (
                     <button
                       type="button"
-                      onClick={() => setScreenshotModal(`${BACKEND_ORIGIN}${r.paymentScreenshotUrl}`)}
+                      onClick={() => setScreenshotModal(r.paymentScreenshotUrl)}
                       className="mt-0.5 inline-flex items-center gap-1 font-bold text-[#1E293B] underline"
                     >
                       <ImageIcon className="w-3.5 h-3.5" />
@@ -408,27 +433,7 @@ export default function AdminEventDetailsPage() {
         </div>
       )}
 
-      {/* View Payment Screenshot Modal */}
-      {screenshotModal && (
-        <div
-          onClick={() => setScreenshotModal('')}
-          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
-        >
-          <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-3xl p-4 max-w-lg w-full space-y-3">
-            <div className="flex items-center justify-between px-2">
-              <h2 className="font-display font-bold text-base">Student Payment Screenshot</h2>
-              <button type="button" onClick={() => setScreenshotModal('')}>
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <img
-              src={screenshotModal}
-              alt="Student Payment Screenshot"
-              className="w-full max-h-[70vh] object-contain rounded-2xl bg-neutral-50"
-            />
-          </div>
-        </div>
-      )}
+      <ProtectedScreenshotModal screenshotPath={screenshotModal} onClose={() => setScreenshotModal('')} />
     </AdminLayout>
   );
 }

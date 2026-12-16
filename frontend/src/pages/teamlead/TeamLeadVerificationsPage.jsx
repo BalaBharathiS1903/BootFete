@@ -31,25 +31,37 @@ export default function TeamLeadVerificationsPage() {
   }, [eventId]);
 
   const handleVerify = async (id) => {
-    await api.patch(`/team-lead/verifications/${id}/verify`, { notes: 'Verified by Team Lead' });
-    showToast('Student verified.');
-    loadData();
+    try {
+      await api.patch(`/team-lead/verifications/${id}/verify`, { notes: 'Verified by Team Lead' });
+      showToast('Student verified.');
+      loadData();
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Failed to verify student.');
+    }
   };
 
   const handleReject = async (id) => {
     const reason = window.prompt('Enter rejection reason:');
     if (!reason) return;
-    await api.patch(`/team-lead/verifications/${id}/reject`, { notes: reason });
-    showToast('Student verification rejected.');
-    loadData();
+    try {
+      await api.patch(`/team-lead/verifications/${id}/reject`, { notes: reason });
+      showToast('Student verification rejected.');
+      loadData();
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Failed to reject student.');
+    }
   };
 
   const handleForward = async (id) => {
     const notes = window.prompt('Optional note to Admin:', 'Ready for final approval');
     if (notes === null) return;
-    await api.patch(`/team-lead/verifications/${id}/forward`, { notes });
-    showToast('Forwarded to Admin for final approval.');
-    loadData();
+    try {
+      await api.patch(`/team-lead/verifications/${id}/forward`, { notes });
+      showToast('Forwarded to Admin for final approval.');
+      loadData();
+    } catch (err) {
+      showToast(err.response?.data?.error || 'Failed to forward student.');
+    }
   };
 
   const openMessages = async (item) => {

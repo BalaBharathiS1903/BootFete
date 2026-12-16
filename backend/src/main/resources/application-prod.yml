@@ -1,0 +1,6 @@
+app:
+  admin:
+    force-password-change-on-seed: true
+  security:
+    require-strong-secrets: true
+    disallow-root-db: true

@@ -4,6 +4,7 @@ import com.bhc.bootfeet.dto.QuestionBankDto;
 import com.bhc.bootfeet.security.AuthenticatedUser;
 import com.bhc.bootfeet.service.QuestionBankService;
 import jakarta.validation.Valid;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -12,6 +13,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/admin/question-banks")
+@PreAuthorize("hasRole('ADMIN')")
 public class AdminQuestionBankController {
 
     private final QuestionBankService questionBankService;

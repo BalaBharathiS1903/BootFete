@@ -3,6 +3,11 @@
   tomcat:
     threads:
       max: ${TOMCAT_MAX_THREADS:200}
+  error:
+    include-message: never
+    include-binding-errors: never
+    include-stacktrace: never
+    include-exception: false
 
 spring:
   application:
@@ -12,20 +17,22 @@ spring:
       max-file-size: 5MB
       max-request-size: 5MB
   datasource:
-    url: ${DB_URL:jdbc:mysql://localhost:3306/bootfeet_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata}
-    username: ${DB_USERNAME:root}
+    url: ${DB_URL:jdbc:mysql://localhost:3306/bootfeet_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata}
+    username: ${DB_USERNAME:bootfeet_app}
     password: ${DB_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
       maximum-pool-size: ${HIKARI_MAX_POOL:25}
+      minimum-idle: ${HIKARI_MIN_IDLE:5}
+      connection-timeout: 20000
+      leak-detection-threshold: 15000
   jpa:
     hibernate:
       ddl-auto: validate
     open-in-view: false
     properties:
       hibernate:
-        dialect: org.hibernate.dialect.MySQLDialect
-        format_sql: true
+        format_sql: false
   flyway:
     enabled: true
     baseline-on-migrate: true
@@ -33,7 +40,7 @@ spring:
   mail:
     host: ${MAIL_HOST:smtp.gmail.com}
     port: ${MAIL_PORT:587}
-    username: ${MAIL_USERNAME:balabharathis1905@gmail.com}
+    username: ${MAIL_USERNAME:}
     password: ${MAIL_PASSWORD:}
     properties:
       mail:
@@ -50,20 +57,28 @@ app:
     date: 20/01/2027
     venue: CS Block, Bishop Heber College, Trichy
   jwt:
-    secret: ${JWT_SECRET:dev-only-secret-key-change-in-production-minimum-32-chars}
+    secret: ${JWT_SECRET:}
+    issuer: ${JWT_ISSUER:bootfeet-api}
+    audience: ${JWT_AUDIENCE:bootfeet-portal}
     expiration-ms: ${JWT_EXPIRATION_MS:86400000}
   admin:
     default-username: ${ADMIN_DEFAULT_USERNAME:admin}
-    default-email: ${ADMIN_DEFAULT_EMAIL:balabharathis1905@gmail.com}
-    default-password: ${ADMIN_DEFAULT_PASSWORD:Bala@bhc_4181}
+    default-email: ${ADMIN_DEFAULT_EMAIL:}
+    default-password: ${ADMIN_DEFAULT_PASSWORD:}
+    force-password-change-on-seed: ${ADMIN_FORCE_PASSWORD_CHANGE:true}
+  security:
+    require-strong-secrets: ${REQUIRE_STRONG_SECRETS:true}
+    disallow-root-db: ${DISALLOW_ROOT_DB:false}
+  storage:
+    base-dir: ${APP_STORAGE_DIR:storage}
   razorpay:
     key-id: ${RAZORPAY_KEY_ID:}
     key-secret: ${RAZORPAY_KEY_SECRET:}
     webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
   upi:
-    id: ${UPI_ID:balabharathi617@okhdfcbank}
+    id: ${UPI_ID:}
     name: ${UPI_NAME:BOOTFETE MCA BHC}
   google-form:
     secret: ${GOOGLE_FORM_SECRET:}
-    sheet-id: ${GOOGLE_SHEET_ID:1MWs9B1vtM4GqUR_Zpy3lGWAszq3IoVPdeug6MWhVBYo}
+    sheet-id: ${GOOGLE_SHEET_ID:}
   frontend-url: ${FRONTEND_URL:http://localhost:5173}

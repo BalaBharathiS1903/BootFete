@@ -79,32 +79,24 @@ public class EmailService {
         }
 
         Set<String> recipients = new LinkedHashSet<>();
-        String mode = audience != null ? audience.trim().toUpperCase() : "ALL_STUDENTS";
-
-        if ("PAID_STUDENTS".equals(mode)) {
-            registrationRepository.findAll().stream()
-                    .filter(r -> r.getPaymentStatus() == PaymentStatus.PAID || r.getPaymentStatus() == PaymentStatus.FREE)
-                    .map(r -> r.getStudent().getEmail())
-                    .filter(Objects::nonNull)
-                    .map(String::trim)
-                    .filter(e -> !e.isBlank())
-                    .forEach(recipients::add);
-        } else if ("APPROVED_STUDENTS".equals(mode)) {
-            verificationRepository.findAll().stream()
-                    .filter(sv -> "APPROVED".equalsIgnoreCase(sv.getAdminStatus()))
-                    .map(sv -> sv.getStudent().getEmail())
-                    .filter(Objects::nonNull)
-                    .map(String::trim)
-                    .filter(e -> !e.isBlank())
-                    .forEach(recipients::add);
-        } else {
-            studentRepository.findAll().stream()
-                    .map(Student::getEmail)
-                    .filter(Objects::nonNull)
-                    .map(String::trim)
-                    .filter(e -> !e.isBlank())
-                    .forEach(recipients::add);
+        String mode = audience != null ? audience.trim().toUpperCase(Locale.ROOT) : "ALL_STUDENTS";
+        if (!Set.of("ALL_STUDENTS", "PAID_STUDENTS", "APPROVED_STUDENTS").contains(mode)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid audience: " + mode);
         }
+
+        List<String> rawEmails;
+        if ("PAID_STUDENTS".equals(mode)) {
+            rawEmails = studentRepository.findPaidOrFreeStudentEmails();
+        } else if ("APPROVED_STUDENTS".equals(mode)) {
+            rawEmails = studentRepository.findApprovedStudentEmails();
+        } else {
+            rawEmails = studentRepository.findAllStudentEmails();
+        }
+        rawEmails.stream()
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(e -> !e.isBlank())
+                .forEach(recipients::add);
 
         int sent = 0;
         List<String> errors = new ArrayList<>();
@@ -166,6 +158,7 @@ public class EmailService {
     }
 
     @Async
+    @Transactional(readOnly = true)
     public void sendPaymentLinkEmail(Long registrationId) {
         Registration reg = registrationRepository.findById(registrationId).orElse(null);
         if (reg == null) return;
@@ -290,6 +283,38 @@ public class EmailService {
             return null;
         } catch (Exception ex) {
             log.error("Failed to send credentials email to {}", toEmail, ex);
+            return ex.getMessage();
+        }
+    }
+
+    public String sendStaffCredentialsSync(String toEmail, String staffName, String username, String tempPassword) {
+        if (!isMailConfigured()) {
+            String msg = "MAIL_USERNAME/MAIL_PASSWORD not configured";
+            log.info("{}; skipping staff credentials email for {}", msg, toEmail);
+            return msg;
+        }
+        try {
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+            helper.setFrom(fromEmail);
+            helper.setTo(toEmail);
+            helper.setSubject("[" + mainEventName + "] Team Lead Portal Credentials");
+            helper.setText(
+                    "<div style='font-family:Inter,Arial,sans-serif;color:#1E293B;max-width:600px;margin:auto;padding:24px;background:#F5F8FC;border-radius:16px;border:1px solid #DCE8F7;'>" +
+                    "<h2 style='margin:0 0 10px;'>Welcome to " + escapeHtml(mainEventName) + " Team Lead Portal</h2>" +
+                    "<p>Hi <b>" + escapeHtml(staffName) + "</b>, your Team Lead account has been provisioned.</p>" +
+                    "<div style='background:#FFFFFF;border:1px solid #DCE8F7;padding:16px;border-radius:12px;margin:16px 0;'>" +
+                    "<div style='margin-bottom:6px;'><b>Login URL:</b> <a href='" + escapeHtml(frontendUrl) + "/login'>" + escapeHtml(frontendUrl) + "/login</a></div>" +
+                    "<div style='margin-bottom:6px;'><b>Username:</b> " + escapeHtml(username) + "</div>" +
+                    "<div><b>Temporary Password:</b> " + escapeHtml(tempPassword) + "</div>" +
+                    "</div>" +
+                    "<p style='font-size:13px;color:#475569;'>You will be required to change this temporary password upon first sign-in.</p></div>",
+                    true
+            );
+            mailSender.send(message);
+            return null;
+        } catch (Exception ex) {
+            log.error("Failed to send staff credentials email to {}", toEmail, ex);
             return ex.getMessage();
         }
     }

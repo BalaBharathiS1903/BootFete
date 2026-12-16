@@ -1,9 +1,16 @@
 package com.bhc.bootfeet.controller;
 
+import com.bhc.bootfeet.dto.AdminRegistrationDto;
 import com.bhc.bootfeet.dto.ExamDto;
 import com.bhc.bootfeet.security.AuthenticatedUser;
 import com.bhc.bootfeet.service.ExamService;
+import com.bhc.bootfeet.service.FileStorageService;
+import com.bhc.bootfeet.service.RegistrationService;
 import jakarta.validation.Valid;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -12,12 +19,33 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/student")
+@PreAuthorize("hasRole('STUDENT')")
 public class StudentExamController {
 
     private final ExamService examService;
+    private final RegistrationService registrationService;
 
-    public StudentExamController(ExamService examService) {
+    public StudentExamController(ExamService examService, RegistrationService registrationService) {
         this.examService = examService;
+        this.registrationService = registrationService;
+    }
+
+    @GetMapping("/registrations")
+    public List<AdminRegistrationDto> registrations(@AuthenticationPrincipal AuthenticatedUser principal) {
+        return registrationService.getStudentRegistrations(principal);
+    }
+
+    @GetMapping("/registrations/{id}/screenshot")
+    public ResponseEntity<byte[]> registrationScreenshot(
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @PathVariable Long id) {
+        FileStorageService.StoredImage img = registrationService.loadStudentScreenshot(principal, id);
+        return ResponseEntity.ok()
+                .contentType(img.mediaType())
+                .cacheControl(CacheControl.noStore())
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + img.filename() + "\"")
+                .body(img.bytes());
     }
 
     @GetMapping("/dashboard")

@@ -6,6 +6,7 @@ import com.bhc.bootfeet.repository.EventRepository;
 import com.bhc.bootfeet.repository.RegistrationEventRepository;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -14,6 +15,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/admin/events")
+@PreAuthorize("hasRole('ADMIN')")
 public class AdminEventController {
 
     private final EventRepository eventRepository;
@@ -70,13 +72,18 @@ public class AdminEventController {
     }
 
     private void applyDto(Event event, EventDto dto) {
+        String mapLink = dto.mapLink() != null ? dto.mapLink().trim() : null;
+        if (mapLink != null && !mapLink.isEmpty()
+                && !(mapLink.startsWith("https://") || mapLink.startsWith("http://"))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Map link must start with http:// or https://");
+        }
         event.setTitle(dto.title().trim());
         event.setDescription(dto.description());
         event.setCategoryColor(dto.categoryColor() != null ? dto.categoryColor() : "purple");
         event.setEventDate(dto.eventDate());
         event.setEventTime(dto.eventTime());
         event.setVenue(dto.venue());
-        event.setMapLink(dto.mapLink());
+        event.setMapLink(mapLink);
         event.setFee(dto.fee());
         event.setCoordinatorName(dto.coordinatorName());
         event.setCoordinatorPhone(dto.coordinatorPhone());

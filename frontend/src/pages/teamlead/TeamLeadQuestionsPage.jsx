@@ -93,10 +93,15 @@ export default function TeamLeadQuestionsPage() {
   };
 
   const handleDeleteQuestion = async (qId) => {
-    await api.delete(`/team-lead/question-banks/${selectedBank}/questions/${qId}`);
-    showToast('Question removed.');
-    await loadBankDetail(selectedBank);
-    await loadBanks();
+    setError('');
+    try {
+      await api.delete(`/team-lead/question-banks/${selectedBank}/questions/${qId}`);
+      showToast('Question removed.');
+      await loadBankDetail(selectedBank);
+      await loadBanks();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to delete question.');
+    }
   };
 
   const handleImport = async (dryRun) => {

@@ -114,6 +114,7 @@ public class ExamDto {
             boolean passed,
             String attemptStatus,
             int violationCount,
-            LocalDateTime createdAt
+            LocalDateTime createdAt,
+            boolean resultsPublished
     ) {}
 }

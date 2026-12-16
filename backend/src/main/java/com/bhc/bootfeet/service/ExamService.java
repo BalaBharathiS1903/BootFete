@@ -6,6 +6,7 @@ import com.bhc.bootfeet.entity.*;
 import com.bhc.bootfeet.repository.*;
 import com.bhc.bootfeet.security.AuthenticatedUser;
 import com.bhc.bootfeet.security.StudentAccessGuard;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,6 +19,12 @@ import java.util.*;
 @Service
 public class ExamService {
 
+    private static final Set<String> ALLOWED_VIOLATION_TYPES = Set.of(
+            "TAB_SWITCH", "WINDOW_BLUR", "FULLSCREEN_EXIT", "DEVTOOLS",
+            "CLIPBOARD_ATTEMPT", "CONTEXT_MENU", "FOCUS_LOST"
+    );
+    private static final long VIOLATION_DEDUP_SECONDS = 2L;
+
     private final ExamTestRepository testRepository;
     private final TestQuestionRepository testQuestionRepository;
     private final QuestionBankRepository bankRepository;
@@ -27,6 +34,7 @@ public class ExamService {
     private final ResultRepository resultRepository;
     private final ViolationRepository violationRepository;
     private final EventRepository eventRepository;
+    private final StudentRepository studentRepository;
     private final UserRepository userRepository;
     private final NotificationRepository notificationRepository;
     private final RegistrationEventRepository registrationEventRepository;
@@ -44,6 +52,7 @@ public class ExamService {
             ResultRepository resultRepository,
             ViolationRepository violationRepository,
             EventRepository eventRepository,
+            StudentRepository studentRepository,
             UserRepository userRepository,
             NotificationRepository notificationRepository,
             RegistrationEventRepository registrationEventRepository,
@@ -59,6 +68,7 @@ public class ExamService {
         this.resultRepository = resultRepository;
         this.violationRepository = violationRepository;
         this.eventRepository = eventRepository;
+        this.studentRepository = studentRepository;
         this.userRepository = userRepository;
         this.notificationRepository = notificationRepository;
         this.registrationEventRepository = registrationEventRepository;
@@ -69,6 +79,7 @@ public class ExamService {
 
     @Transactional
     public ExamDto.TestSummary createTest(AuthenticatedUser admin, ExamDto.CreateTestRequest req) {
+        requireAdmin(admin);
         Event event = eventRepository.findById(req.eventId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found"));
         QuestionBank qb = bankRepository.findById(req.questionBankId())
@@ -89,6 +100,9 @@ public class ExamService {
         int totalMarks = questions.stream().mapToInt(Question::getMarks).sum();
         int duration = req.durationMinutes() != null ? req.durationMinutes() : 30;
         int passing = req.passingMarks() != null ? req.passingMarks() : Math.max(1, totalMarks / 2);
+        if (passing > totalMarks) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Passing marks cannot exceed total marks (" + totalMarks + ")");
+        }
         int maxViol = req.maxViolations() != null ? req.maxViolations() : 3;
         boolean active = Boolean.TRUE.equals(req.active());
         boolean proctoring = req.proctoringEnabled() != null ? req.proctoringEnabled() : "LIVE".equals(mode);
@@ -125,13 +139,15 @@ public class ExamService {
         test = testRepository.save(test);
 
         int order = 1;
+        List<TestQuestion> tqs = new ArrayList<>(questions.size());
         for (Question q : questions) {
             TestQuestion tq = new TestQuestion();
             tq.setTest(test);
             tq.setQuestion(q);
             tq.setQuestionOrder(order++);
-            testQuestionRepository.save(tq);
+            tqs.add(tq);
         }
+        testQuestionRepository.saveAll(tqs);
 
         qb.setLocked(true);
         bankRepository.save(qb);
@@ -142,9 +158,11 @@ public class ExamService {
 
     @Transactional
     public ExamDto.TestSummary scheduleTest(AuthenticatedUser admin, Long testId, ExamDto.ScheduleTestRequest req) {
-        ExamTest test = findTestOrThrow(testId);
-        if ("LIVE".equals(test.getStatus()) || "PAUSED".equals(test.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cannot reschedule an active examination");
+        requireAdmin(admin);
+        ExamTest test = findTestForUpdateOrThrow(testId);
+        if ("LIVE".equals(test.getStatus()) || "PAUSED".equals(test.getStatus())
+                || "COMPLETED".equals(test.getStatus()) || "CANCELLED".equals(test.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cannot reschedule a " + test.getStatus() + " examination");
         }
         test.setExamDate(req.examDate());
         test.setScheduledStartAt(req.scheduledStartAt());
@@ -162,12 +180,16 @@ public class ExamService {
 
     @Transactional
     public ExamDto.TestSummary startTest(AuthenticatedUser admin, Long testId) {
-        ExamTest test = findTestOrThrow(testId);
+        requireAdmin(admin);
+        ExamTest test = findTestForUpdateOrThrow(testId);
         if (!"APPROVED".equals(test.getQuestionBank().getStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Question bank must be APPROVED before starting");
         }
         if ("CANCELLED".equals(test.getStatus()) || "COMPLETED".equals(test.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Cannot start a " + test.getStatus() + " examination");
+        }
+        if ("LIVE".equals(test.getStatus())) {
+            return toTestSummary(test);
         }
 
         test.setStatus("LIVE");
@@ -187,7 +209,8 @@ public class ExamService {
 
     @Transactional
     public ExamDto.TestSummary pauseTest(AuthenticatedUser admin, Long testId) {
-        ExamTest test = findTestOrThrow(testId);
+        requireAdmin(admin);
+        ExamTest test = findTestForUpdateOrThrow(testId);
         if (!"LIVE".equals(test.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a LIVE examination can be paused");
         }
@@ -201,7 +224,8 @@ public class ExamService {
 
     @Transactional
     public ExamDto.TestSummary resumeTest(AuthenticatedUser admin, Long testId) {
-        ExamTest test = findTestOrThrow(testId);
+        requireAdmin(admin);
+        ExamTest test = findTestForUpdateOrThrow(testId);
         if (!"PAUSED".equals(test.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a PAUSED examination can be resumed");
         }
@@ -216,12 +240,13 @@ public class ExamService {
         test = testRepository.save(test);
 
         if (pausedSeconds > 0) {
-            List<Attempt> activeAttempts = attemptRepository.findByTestIdOrderByStartedAtDesc(testId).stream()
-                    .filter(a -> "IN_PROGRESS".equals(a.getStatus()))
-                    .toList();
+            List<Attempt> activeAttempts = attemptRepository.findByTestIdAndStatusOrderByStartedAtDesc(testId, "IN_PROGRESS");
             for (Attempt a : activeAttempts) {
-                a.setExpiresAt(a.getExpiresAt().plusSeconds(pausedSeconds));
-                attemptRepository.save(a);
+                Attempt locked = attemptRepository.findByIdForUpdate(a.getId()).orElse(a);
+                if ("IN_PROGRESS".equals(locked.getStatus())) {
+                    locked.setExpiresAt(locked.getExpiresAt().plusSeconds(pausedSeconds));
+                    attemptRepository.save(locked);
+                }
             }
         }
 
@@ -235,7 +260,15 @@ public class ExamService {
 
     @Transactional
     public ExamDto.TestSummary endTest(AuthenticatedUser admin, Long testId) {
-        ExamTest test = findTestOrThrow(testId);
+        requireAdmin(admin);
+        ExamTest test = findTestForUpdateOrThrow(testId);
+        if ("CANCELLED".equals(test.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cannot end a CANCELLED examination");
+        }
+        if ("COMPLETED".equals(test.getStatus())) {
+            return toTestSummary(test);
+        }
+
         test.setStatus("COMPLETED");
         test.setActive(false);
         test.setEndedAt(LocalDateTime.now());
@@ -243,26 +276,51 @@ public class ExamService {
         test.setPausedAt(null);
         test = testRepository.save(test);
 
-        List<Attempt> inProgress = attemptRepository.findByTestIdOrderByStartedAtDesc(testId).stream()
-                .filter(a -> "IN_PROGRESS".equals(a.getStatus()))
-                .toList();
-        for (Attempt a : inProgress) {
-            finalizeAttempt(a, "AUTO_SUBMITTED");
+        List<Attempt> inProgress = attemptRepository.findByTestIdAndStatusOrderByStartedAtDesc(testId, "IN_PROGRESS");
+        int finalizedCount = 0;
+        for (Attempt candidate : inProgress) {
+            Attempt locked = attemptRepository.findByIdForUpdate(candidate.getId()).orElse(null);
+            if (locked != null && "IN_PROGRESS".equals(locked.getStatus())) {
+                finalizeAttempt(locked, "AUTO_SUBMITTED");
+                finalizedCount++;
+            }
         }
 
         auditService.log(admin.userId(), "ADMIN", "EXAM_ENDED", "TEST", String.valueOf(testId),
-                "Auto-submitted " + inProgress.size() + " active attempt(s)");
+                "Auto-submitted " + finalizedCount + " active attempt(s)");
         return toTestSummary(test);
     }
 
     @Transactional
     public ExamDto.TestSummary cancelTest(AuthenticatedUser admin, Long testId) {
-        ExamTest test = findTestOrThrow(testId);
+        requireAdmin(admin);
+        ExamTest test = findTestForUpdateOrThrow(testId);
+        if ("COMPLETED".equals(test.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cannot cancel a COMPLETED examination");
+        }
+        if ("CANCELLED".equals(test.getStatus())) {
+            return toTestSummary(test);
+        }
+
         test.setStatus("CANCELLED");
         test.setActive(false);
         test.setEndedAt(LocalDateTime.now());
         test.setEndedByUserId(admin.userId());
+        test.setPausedAt(null);
         test = testRepository.save(test);
+
+        List<Attempt> inProgress = attemptRepository.findByTestIdAndStatusOrderByStartedAtDesc(testId, "IN_PROGRESS");
+        for (Attempt candidate : inProgress) {
+            Attempt locked = attemptRepository.findByIdForUpdate(candidate.getId()).orElse(null);
+            if (locked != null && "IN_PROGRESS".equals(locked.getStatus())) {
+                locked.setStatus("CANCELLED");
+                locked.setSubmittedAt(LocalDateTime.now());
+                if (!"LIVE".equalsIgnoreCase(test.getTestMode())) {
+                    locked.setActiveGuard(null);
+                }
+                attemptRepository.save(locked);
+            }
+        }
 
         auditService.log(admin.userId(), "ADMIN", "EXAM_CANCELLED", "TEST", String.valueOf(testId), test.getTitle());
         return toTestSummary(test);
@@ -270,7 +328,14 @@ public class ExamService {
 
     @Transactional
     public ExamDto.TestSummary publishResults(AuthenticatedUser admin, Long testId) {
-        ExamTest test = findTestOrThrow(testId);
+        requireAdmin(admin);
+        ExamTest test = findTestForUpdateOrThrow(testId);
+        if (!"COMPLETED".equals(test.getStatus()) && !"PRACTICE".equalsIgnoreCase(test.getTestMode())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Complete the LIVE examination before publishing results");
+        }
+        if (test.isResultsPublished()) {
+            return toTestSummary(test);
+        }
         test.setResultsPublished(true);
         test = testRepository.save(test);
 
@@ -283,14 +348,13 @@ public class ExamService {
 
     @Transactional(readOnly = true)
     public List<ExamDto.TestSummary> listAllTests() {
-        return testRepository.findAllByOrderByCreatedAtDesc().stream()
-                .map(this::toTestSummary)
-                .toList();
+        return toTestSummaries(testRepository.findAllByOrderByCreatedAtDesc());
     }
 
     @Transactional
     public ExamDto.TestSummary toggleTestActive(AuthenticatedUser admin, Long testId) {
-        ExamTest test = findTestOrThrow(testId);
+        requireAdmin(admin);
+        ExamTest test = findTestForUpdateOrThrow(testId);
         if (test.isActive()) {
             return endTest(admin, testId);
         }
@@ -310,8 +374,16 @@ public class ExamService {
 
         long remainingExamSeconds = computeRemainingExamSeconds(test);
 
+        List<Long> attemptIds = attempts.stream().map(Attempt::getId).toList();
+        Map<Long, Result> resultByAttemptId = new HashMap<>();
+        if (!attemptIds.isEmpty()) {
+            for (Result res : resultRepository.findByAttemptIdIn(attemptIds)) {
+                resultByAttemptId.put(res.getAttempt().getId(), res);
+            }
+        }
+
         List<Map<String, Object>> attemptRows = attempts.stream().map(a -> {
-            Optional<Result> res = resultRepository.findByAttemptId(a.getId());
+            Result res = resultByAttemptId.get(a.getId());
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("attemptId", a.getId());
             m.put("studentName", a.getStudent().getName());
@@ -321,7 +393,7 @@ public class ExamService {
             m.put("startedAt", a.getStartedAt());
             m.put("expiresAt", a.getExpiresAt());
             m.put("submittedAt", a.getSubmittedAt());
-            m.put("score", res.map(Result::getScore).orElse(null));
+            m.put("score", res != null ? res.getScore() : null);
             return m;
         }).toList();
 
@@ -341,7 +413,7 @@ public class ExamService {
     @Transactional(readOnly = true)
     public List<ExamDto.ResultItem> getTestResults(Long testId) {
         return resultRepository.findByTestIdOrderByScoreDescCreatedAtAsc(testId).stream()
-                .map(this::toResultItem)
+                .map(this::toAdminResultItem)
                 .toList();
     }
 
@@ -351,14 +423,15 @@ public class ExamService {
         List<Long> approvedEventIds = studentAccessGuard.getApprovedEventIds(student);
         List<ExamDto.TestSummary> availableTests = approvedEventIds.isEmpty()
                 ? List.of()
-                : testRepository.findByEventIdInOrderByCreatedAtDesc(approvedEventIds).stream()
-                        .filter(t -> !"DRAFT".equals(t.getStatus()) && !"CANCELLED".equals(t.getStatus()))
-                        .map(this::toTestSummary)
-                        .toList();
+                : toTestSummaries(
+                        testRepository.findByEventIdInOrderByCreatedAtDesc(approvedEventIds).stream()
+                                .filter(t -> !"DRAFT".equals(t.getStatus()) && !"CANCELLED".equals(t.getStatus()))
+                                .toList()
+                );
 
         List<ExamDto.ResultItem> results = resultRepository.findByStudentIdOrderByCreatedAtDesc(student.getId()).stream()
                 .filter(r -> r.getTest().isResultsPublished() || "PRACTICE".equalsIgnoreCase(r.getTest().getTestMode()))
-                .map(this::toResultItem)
+                .map(this::toStudentResultItem)
                 .toList();
 
         List<Map<String, Object>> notifications = notificationRepository.findByUserIdOrderByCreatedAtDesc(principal.userId()).stream()
@@ -386,6 +459,9 @@ public class ExamService {
     @Transactional
     public ExamDto.AttemptSession startOrResumeAttempt(AuthenticatedUser principal, Long testId) {
         Student student = studentAccessGuard.requireStudent(principal);
+        // Serialize concurrent start requests for the same student
+        student = studentRepository.findByIdForUpdate(student.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Student profile not linked"));
         ExamTest test = findTestOrThrow(testId);
         studentAccessGuard.assertEventApproved(student, test.getEvent().getId());
 
@@ -408,14 +484,17 @@ public class ExamService {
 
         Attempt attempt;
         if (inProgress.isPresent()) {
-            attempt = inProgress.get();
+            attempt = attemptRepository.findByIdForUpdate(inProgress.get().getId()).orElse(inProgress.get());
+            if (!"IN_PROGRESS".equals(attempt.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Your test attempt has already been submitted");
+            }
             if (LocalDateTime.now().isAfter(attempt.getExpiresAt())) {
                 finalizeAttempt(attempt, "AUTO_SUBMITTED");
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Your previous test attempt expired and was auto-submitted");
             }
         } else {
-            if ("LIVE".equalsIgnoreCase(test.getTestMode())
-                    && attemptRepository.existsByStudentIdAndTestId(student.getId(), testId)) {
+            boolean isLiveMode = "LIVE".equalsIgnoreCase(test.getTestMode());
+            if (isLiveMode && attemptRepository.existsByStudentIdAndTestId(student.getId(), testId)) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "LIVE test allows only one attempt");
             }
             LocalDateTime now = LocalDateTime.now();
@@ -423,20 +502,36 @@ public class ExamService {
             attempt.setTest(test);
             attempt.setStudent(student);
             attempt.setStatus("IN_PROGRESS");
+            attempt.setActiveGuard(isLiveMode ? "LIVE" : "IN_PROGRESS");
             attempt.setStartedAt(now);
             attempt.setExpiresAt(now.plusMinutes(test.getDurationMinutes()));
             attempt.setViolationCount(0);
-            attempt = attemptRepository.save(attempt);
+            try {
+                attempt = attemptRepository.saveAndFlush(attempt);
+            } catch (DataIntegrityViolationException ex) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "An active or completed attempt already exists for this test");
+            }
         }
 
         return buildAttemptSession(attempt);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public Map<String, Object> getAttemptStatus(AuthenticatedUser principal, Long attemptId) {
         Student student = studentAccessGuard.requireStudent(principal);
         Attempt attempt = findAttemptOwnedOrThrow(attemptId, student.getId());
         ExamTest test = attempt.getTest();
+
+        if ("IN_PROGRESS".equals(attempt.getStatus())
+                && "LIVE".equals(test.getStatus())
+                && LocalDateTime.now().isAfter(attempt.getExpiresAt())) {
+            Attempt locked = attemptRepository.findByIdForUpdate(attemptId).orElse(attempt);
+            if ("IN_PROGRESS".equals(locked.getStatus())) {
+                finalizeAttempt(locked, "AUTO_SUBMITTED");
+            }
+            attempt = locked;
+        }
+
         long remaining = computeAttemptRemainingSeconds(attempt, test);
 
         Map<String, Object> resp = new LinkedHashMap<>();
@@ -446,7 +541,7 @@ public class ExamService {
         resp.put("violationCount", attempt.getViolationCount());
         resp.put("maxViolations", test.getMaxViolations());
         if (!"IN_PROGRESS".equals(attempt.getStatus())) {
-            resultRepository.findByAttemptId(attemptId).ifPresent(r -> resp.put("result", toResultItem(r)));
+            resultRepository.findByAttemptId(attemptId).ifPresent(r -> resp.put("result", toStudentResultItem(r)));
         }
         return resp;
     }
@@ -454,7 +549,7 @@ public class ExamService {
     @Transactional
     public Map<String, Object> saveAnswer(AuthenticatedUser principal, Long attemptId, ExamDto.SaveAnswerRequest req) {
         Student student = studentAccessGuard.requireStudent(principal);
-        Attempt attempt = findAttemptOwnedOrThrow(attemptId, student.getId());
+        Attempt attempt = findAttemptOwnedForUpdateOrThrow(attemptId, student.getId());
         ExamTest test = attempt.getTest();
 
         if ("PAUSED".equals(test.getStatus())) {
@@ -468,13 +563,16 @@ public class ExamService {
         }
         if (LocalDateTime.now().isAfter(attempt.getExpiresAt())) {
             Result res = finalizeAttempt(attempt, "AUTO_SUBMITTED");
-            return Map.of("autoSubmitted", true, "result", toResultItem(res));
+            return Map.of("autoSubmitted", true, "result", toStudentResultItem(res));
         }
 
+        if (!testQuestionRepository.existsByTestIdAndQuestionId(test.getId(), req.questionId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Question does not belong to this examination");
+        }
         Question q = questionRepository.findById(req.questionId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Question not found"));
 
-        String opt = req.selectedOption().trim().toUpperCase();
+        String opt = req.selectedOption().trim().toUpperCase(Locale.ROOT);
         if (!Set.of("A", "B", "C", "D").contains(opt)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected option must be A, B, C, or D");
         }
@@ -492,31 +590,36 @@ public class ExamService {
     @Transactional
     public ExamDto.ResultItem submitAttempt(AuthenticatedUser principal, Long attemptId) {
         Student student = studentAccessGuard.requireStudent(principal);
-        Attempt attempt = findAttemptOwnedOrThrow(attemptId, student.getId());
+        Attempt attempt = findAttemptOwnedForUpdateOrThrow(attemptId, student.getId());
 
         if (!"IN_PROGRESS".equals(attempt.getStatus())) {
             Result existing = resultRepository.findByAttemptId(attemptId)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Attempt already closed"));
-            return toResultItem(existing);
+            return toStudentResultItem(existing);
         }
 
         String finalStatus = LocalDateTime.now().isAfter(attempt.getExpiresAt()) ? "AUTO_SUBMITTED" : "SUBMITTED";
         Result res = finalizeAttempt(attempt, finalStatus);
-        return toResultItem(res);
+        return toStudentResultItem(res);
     }
 
     @Transactional
     public Map<String, Object> recordViolation(AuthenticatedUser principal, Long attemptId, ExamDto.ViolationRequest req) {
         Student student = studentAccessGuard.requireStudent(principal);
-        Attempt attempt = findAttemptOwnedOrThrow(attemptId, student.getId());
+        Attempt attempt = findAttemptOwnedForUpdateOrThrow(attemptId, student.getId());
         ExamTest test = attempt.getTest();
 
         if (!"IN_PROGRESS".equals(attempt.getStatus()) || !"LIVE".equals(test.getStatus())) {
-            return Map.of(
-                    "status", attempt.getStatus(),
-                    "violationCount", attempt.getViolationCount(),
-                    "disqualified", "DISQUALIFIED".equals(attempt.getStatus())
-            );
+            Map<String, Object> resp = new LinkedHashMap<>();
+            resp.put("status", attempt.getStatus());
+            resp.put("violationCount", attempt.getViolationCount());
+            resp.put("maxViolations", test.getMaxViolations());
+            resp.put("testMode", test.getTestMode());
+            resp.put("disqualified", "DISQUALIFIED".equals(attempt.getStatus()));
+            if (!"IN_PROGRESS".equals(attempt.getStatus())) {
+                resultRepository.findByAttemptId(attemptId).ifPresent(r -> resp.put("result", toStudentResultItem(r)));
+            }
+            return resp;
         }
 
         if (!test.isProctoringEnabled()) {
@@ -528,10 +631,28 @@ public class ExamService {
             );
         }
 
+        String vType = req.violationType().trim().toUpperCase(Locale.ROOT);
+        if (!ALLOWED_VIOLATION_TYPES.contains(vType)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported violation type: " + vType);
+        }
+
+        // Prevent duplicate warning bursts (e.g., blur + visibilitychange + fullscreenchange firing together)
+        Optional<Violation> latest = violationRepository.findTopByAttemptIdOrderByCreatedAtDesc(attemptId);
+        if (latest.isPresent() && latest.get().getCreatedAt() != null
+                && Duration.between(latest.get().getCreatedAt(), LocalDateTime.now()).getSeconds() < VIOLATION_DEDUP_SECONDS) {
+            return Map.of(
+                    "violationCount", attempt.getViolationCount(),
+                    "maxViolations", test.getMaxViolations(),
+                    "testMode", test.getTestMode(),
+                    "disqualified", false,
+                    "deduplicated", true
+            );
+        }
+
         Violation v = new Violation();
         v.setAttempt(attempt);
-        v.setViolationType(req.violationType().trim().toUpperCase());
-        v.setDetails(req.details());
+        v.setViolationType(vType);
+        v.setDetails(req.details() != null && req.details().length() > 255 ? req.details().substring(0, 255) : req.details());
         violationRepository.save(v);
 
         int count = attempt.getViolationCount() + 1;
@@ -545,7 +666,7 @@ public class ExamService {
         if (isLive && count >= test.getMaxViolations()) {
             Result res = finalizeAttempt(attempt, "DISQUALIFIED");
             disqualified = true;
-            resultItem = toResultItem(res);
+            resultItem = toStudentResultItem(res);
         }
 
         Map<String, Object> resp = new LinkedHashMap<>();
@@ -564,12 +685,19 @@ public class ExamService {
         Student student = studentAccessGuard.requireStudent(principal);
         return resultRepository.findByStudentIdOrderByCreatedAtDesc(student.getId()).stream()
                 .filter(r -> r.getTest().isResultsPublished() || "PRACTICE".equalsIgnoreCase(r.getTest().getTestMode()))
-                .map(this::toResultItem)
+                .map(this::toStudentResultItem)
                 .toList();
+    }
+
+    private void requireAdmin(AuthenticatedUser admin) {
+        if (admin == null || !"ADMIN".equals(admin.role())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Administrator access required");
+        }
     }
 
     private void notifyEligibleStudents(ExamTest test, String title, String msg) {
         List<StudentVerification> eligible = verificationRepository.findByEventIdAndAdminStatus(test.getEvent().getId(), "APPROVED");
+        List<Notification> batch = new ArrayList<>();
         for (StudentVerification sv : eligible) {
             User u = sv.getStudent().getUser();
             if (u != null) {
@@ -577,8 +705,11 @@ public class ExamService {
                 n.setUser(u);
                 n.setTitle(title);
                 n.setMessage(msg);
-                notificationRepository.save(n);
+                batch.add(n);
             }
+        }
+        if (!batch.isEmpty()) {
+            notificationRepository.saveAll(batch);
         }
     }
 
@@ -602,10 +733,23 @@ public class ExamService {
 
     private Result finalizeAttempt(Attempt attempt, String finalStatus) {
         Optional<Result> existing = resultRepository.findByAttemptId(attempt.getId());
-        if (existing.isPresent()) return existing.get();
+        if (existing.isPresent()) {
+            if ("IN_PROGRESS".equals(attempt.getStatus())) {
+                attempt.setStatus(finalStatus);
+                attempt.setSubmittedAt(LocalDateTime.now());
+                if (!"LIVE".equalsIgnoreCase(attempt.getTest().getTestMode())) {
+                    attempt.setActiveGuard(null);
+                }
+                attemptRepository.save(attempt);
+            }
+            return existing.get();
+        }
 
         attempt.setStatus(finalStatus);
         attempt.setSubmittedAt(LocalDateTime.now());
+        if (!"LIVE".equalsIgnoreCase(attempt.getTest().getTestMode())) {
+            attempt.setActiveGuard(null);
+        }
         attemptRepository.save(attempt);
 
         List<TestQuestion> tqs = testQuestionRepository.findByTestIdOrderByQuestionOrderAsc(attempt.getTest().getId());
@@ -697,6 +841,11 @@ public class ExamService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Test not found"));
     }
 
+    private ExamTest findTestForUpdateOrThrow(Long id) {
+        return testRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Test not found"));
+    }
+
     private Attempt findAttemptOwnedOrThrow(Long attemptId, Long studentId) {
         Attempt attempt = attemptRepository.findById(attemptId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Attempt not found"));
@@ -706,7 +855,32 @@ public class ExamService {
         return attempt;
     }
 
+    private Attempt findAttemptOwnedForUpdateOrThrow(Long attemptId, Long studentId) {
+        Attempt attempt = attemptRepository.findByIdForUpdate(attemptId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Attempt not found"));
+        if (!attempt.getStudent().getId().equals(studentId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not own this test attempt");
+        }
+        return attempt;
+    }
+
+    private List<ExamDto.TestSummary> toTestSummaries(List<ExamTest> tests) {
+        if (tests.isEmpty()) return List.of();
+        List<Long> testIds = tests.stream().map(ExamTest::getId).toList();
+        Map<Long, Integer> qCountMap = new HashMap<>();
+        for (Object[] row : testQuestionRepository.countByTestIdIn(testIds)) {
+            qCountMap.put(((Number) row[0]).longValue(), ((Number) row[1]).intValue());
+        }
+        return tests.stream()
+                .map(t -> toTestSummaryWithQuestionCount(t, qCountMap.getOrDefault(t.getId(), 0)))
+                .toList();
+    }
+
     private ExamDto.TestSummary toTestSummary(ExamTest t) {
+        return toTestSummaryWithQuestionCount(t, (int) testQuestionRepository.countByTestId(t.getId()));
+    }
+
+    private ExamDto.TestSummary toTestSummaryWithQuestionCount(ExamTest t, int qCount) {
         long regCount = registrationEventRepository.countByEventId(t.getEvent().getId());
         long eligibleCount = verificationRepository.countByEventIdAndAdminStatus(t.getEvent().getId(), "APPROVED");
         long attendingCount = attemptRepository.countByTestIdAndStatus(t.getId(), "IN_PROGRESS");
@@ -733,7 +907,7 @@ public class ExamService {
                 t.getScheduledStartAt(),
                 t.getActualStartAt(),
                 t.getEndedAt(),
-                testQuestionRepository.findByTestIdOrderByQuestionOrderAsc(t.getId()).size(),
+                qCount,
                 regCount,
                 eligibleCount,
                 attendingCount,
@@ -741,7 +915,7 @@ public class ExamService {
         );
     }
 
-    private ExamDto.ResultItem toResultItem(Result r) {
+    private ExamDto.ResultItem toAdminResultItem(Result r) {
         return new ExamDto.ResultItem(
                 r.getId(),
                 r.getAttempt().getId(),
@@ -759,7 +933,35 @@ public class ExamService {
                 r.isPassed(),
                 r.getAttempt().getStatus(),
                 r.getAttempt().getViolationCount(),
-                r.getCreatedAt()
+                r.getCreatedAt(),
+                r.getTest().isResultsPublished() || "PRACTICE".equalsIgnoreCase(r.getTest().getTestMode())
         );
+    }
+
+    private ExamDto.ResultItem toStudentResultItem(Result r) {
+        boolean visible = r.getTest().isResultsPublished() || "PRACTICE".equalsIgnoreCase(r.getTest().getTestMode());
+        if (!visible) {
+            return new ExamDto.ResultItem(
+                    r.getId(),
+                    r.getAttempt().getId(),
+                    r.getTest().getId(),
+                    r.getTest().getTitle(),
+                    r.getTest().getEvent().getTitle(),
+                    r.getTest().getTestMode(),
+                    r.getStudent().getName(),
+                    r.getStudent().getRegisterNo(),
+                    0,
+                    r.getTotalMarks(),
+                    0,
+                    0,
+                    0,
+                    false,
+                    r.getAttempt().getStatus(),
+                    r.getAttempt().getViolationCount(),
+                    r.getCreatedAt(),
+                    false
+            );
+        }
+        return toAdminResultItem(r);
     }
 }

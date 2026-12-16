@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { KeyRound } from 'lucide-react';
-import { api, clearAuthSession, getRoleHomePath, getStoredUser, USER_KEY } from '../../api/client';
+import { api, clearAuthSession, getRoleHomePath, getStoredUser, saveAuthSession, USER_KEY } from '../../api/client';
 import { BootfeetLogo } from '../../components/common/MotionPrimitives';
 
 export default function ChangePasswordPage() {
@@ -27,11 +27,13 @@ export default function ChangePasswordPage() {
 
     setLoading(true);
     try {
-      await api.post('/auth/change-password', { currentPassword, newPassword });
-      if (user) {
+      const { data } = await api.post('/auth/change-password', { currentPassword, newPassword });
+      if (data?.token) {
+        saveAuthSession(data);
+      } else if (user) {
         localStorage.setItem(USER_KEY, JSON.stringify({ ...user, mustChangePassword: false }));
       }
-      navigate(getRoleHomePath(user?.role));
+      navigate(getRoleHomePath(data?.role || user?.role));
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to update password.');
     } finally {
@@ -109,7 +111,8 @@ export default function ChangePasswordPage() {
 
         <button
           type="button"
-          onClick={() => {
+          onClick={async () => {
+            await api.post('/auth/logout').catch(() => {});
             clearAuthSession();
             navigate('/login');
           }}

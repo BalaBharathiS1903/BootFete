@@ -4,7 +4,9 @@ import com.bhc.bootfeet.dto.PaymentVerifyRequest;
 import com.bhc.bootfeet.dto.RazorpayOrderResponse;
 import com.bhc.bootfeet.service.RazorpayService;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Map;
 
@@ -34,7 +36,7 @@ public class PaymentController {
             @RequestBody String payload,
             @RequestHeader(value = "X-Razorpay-Signature", required = false) String signature) {
         if (signature == null || signature.isBlank()) {
-            throw new IllegalArgumentException("Missing X-Razorpay-Signature header");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing X-Razorpay-Signature header");
         }
         razorpayService.handleWebhook(payload, signature);
         return Map.of("status", "ok");

@@ -7,10 +7,35 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
+    open-in-view: false
     properties:
       hibernate:
-        dialect: org.hibernate.dialect.MySQLDialect
         globally_quoted_identifiers: true
   flyway:
     enabled: true
     baseline-on-migrate: false
+  mail:
+    username: noreply@test.bootfeet.local
+    password:
+
+app:
+  jwt:
+    secret: TestJwtKey#2027!BootFete-9f4a7c2e8b1d60345f8a9c1e2b3d4f50
+    issuer: bootfeet-api
+    audience: bootfeet-portal
+    expiration-ms: 3600000
+  admin:
+    default-username: admin
+    default-email: admin@test.bootfeet.local
+    default-password: TestInit#Admin2027!
+    force-password-change-on-seed: false
+  security:
+    require-strong-secrets: true
+    disallow-root-db: false
+  storage:
+    base-dir: target/test-storage
+  upi:
+    id: bootfeet@testupi
+    name: BOOTFETE TEST
+  google-form:
+    secret: TestFormSecret#2027!BootFete-98a7c6e5d4b3a2

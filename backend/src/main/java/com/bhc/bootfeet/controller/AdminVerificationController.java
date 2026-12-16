@@ -3,6 +3,7 @@ package com.bhc.bootfeet.controller;
 import com.bhc.bootfeet.dto.VerificationDto;
 import com.bhc.bootfeet.security.AuthenticatedUser;
 import com.bhc.bootfeet.service.VerificationService;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -11,6 +12,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/admin/verifications")
+@PreAuthorize("hasRole('ADMIN')")
 public class AdminVerificationController {
 
     private final VerificationService verificationService;

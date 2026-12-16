@@ -5,6 +5,7 @@ import com.bhc.bootfeet.security.AuthenticatedUser;
 import com.bhc.bootfeet.service.ExamService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -13,6 +14,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/admin/tests")
+@PreAuthorize("hasRole('ADMIN')")
 public class AdminTestController {
 
     private final ExamService examService;

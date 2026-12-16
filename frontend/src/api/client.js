@@ -7,8 +7,29 @@ export const TOKEN_KEY = 'bootfeet_token';
 export const LEGACY_ADMIN_TOKEN_KEY = 'bootfeet_admin_token';
 export const USER_KEY = 'bootfeet_user';
 
+export function isTokenExpired(token) {
+  if (!token || typeof token !== 'string') return true;
+  const parts = token.split('.');
+  if (parts.length !== 3) return true;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded));
+    if (typeof payload.exp !== 'number') return true;
+    return payload.exp * 1000 <= Date.now();
+  } catch {
+    return true;
+  }
+}
+
 export function getStoredToken() {
-  return localStorage.getItem(TOKEN_KEY) || localStorage.getItem(LEGACY_ADMIN_TOKEN_KEY) || '';
+  const token = localStorage.getItem(TOKEN_KEY) || localStorage.getItem(LEGACY_ADMIN_TOKEN_KEY) || '';
+  if (!token) return '';
+  if (isTokenExpired(token)) {
+    clearAuthSession();
+    return '';
+  }
+  return token;
 }
 
 export function getStoredUser() {
@@ -25,6 +46,8 @@ export function saveAuthSession(data) {
   localStorage.setItem(TOKEN_KEY, data.token);
   if (data.role === 'ADMIN') {
     localStorage.setItem(LEGACY_ADMIN_TOKEN_KEY, data.token);
+  } else {
+    localStorage.removeItem(LEGACY_ADMIN_TOKEN_KEY);
   }
   localStorage.setItem(
     USER_KEY,
@@ -52,23 +75,38 @@ export function getRoleHomePath(role) {
 
 export const api = axios.create({
   baseURL,
+  timeout: 30000,
   headers: { 'Content-Type': 'application/json' }
 });
 
-api.interceptors.request.use((config) => {
-  const token = getStoredToken();
-  const url = config.url || '';
-  const needsAuth =
-    url.startsWith('/admin') ||
-    url.startsWith('/team-lead') ||
-    url.startsWith('/student') ||
-    (url.startsWith('/auth') && !url.startsWith('/auth/login'));
+function isPublicAuthOrOpenUrl(url) {
+  if (!url) return false;
+  return (
+    url.startsWith('/public/') ||
+    url.startsWith('/payments/') ||
+    url === '/auth/login' ||
+    url === '/auth/request-otp' ||
+    url === '/admin/auth/login'
+  );
+}
 
-  if (token && needsAuth) {
+api.interceptors.request.use((config) => {
+  const url = config.url || '';
+  if (isPublicAuthOrOpenUrl(url)) {
+    if (config.headers?.Authorization) {
+      delete config.headers.Authorization;
+    }
+    return config;
+  }
+
+  const token = getStoredToken();
+  if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });
+
+let redirectingOnUnauthorized = false;
 
 api.interceptors.response.use(
   (res) => res,
@@ -80,10 +118,27 @@ api.interceptors.response.use(
       path.startsWith('/student') ||
       path === '/change-password';
 
-    if ((err.response?.status === 401 || (err.response?.status === 403 && !getStoredUser()?.userId)) && isProtectedPath && !path.includes('/login')) {
+    const status = err.response?.status;
+    if (status === 403 && err.response?.data?.mustChangePassword && path !== '/change-password') {
+      const user = getStoredUser();
+      if (user) {
+        localStorage.setItem(USER_KEY, JSON.stringify({ ...user, mustChangePassword: true }));
+      }
+      window.location.href = '/change-password';
+      return Promise.reject(err);
+    }
+
+    if (status === 401 && isProtectedPath && !path.includes('/login') && !redirectingOnUnauthorized) {
+      redirectingOnUnauthorized = true;
       clearAuthSession();
       window.location.href = path.startsWith('/admin') ? '/admin/login' : '/login';
     }
     return Promise.reject(err);
   }
 );
+
+export async function fetchProtectedImageObjectUrl(endpointPath) {
+  const relative = endpointPath.startsWith('/api/') ? endpointPath.slice(4) : endpointPath;
+  const res = await api.get(relative, { responseType: 'blob' });
+  return URL.createObjectURL(res.data);
+}

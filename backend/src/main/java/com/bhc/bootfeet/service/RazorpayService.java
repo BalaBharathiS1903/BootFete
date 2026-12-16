@@ -44,7 +44,10 @@ public class RazorpayService {
 
     @Transactional
     public RazorpayOrderResponse createOrder(String registrationCode) {
-        Registration reg = registrationRepository.findByRegistrationCode(registrationCode.trim().toUpperCase())
+        if (registrationCode == null || registrationCode.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Registration code is required");
+        }
+        Registration reg = registrationRepository.findByRegistrationCodeForUpdate(registrationCode.trim().toUpperCase())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Registration not found"));
 
         if (reg.getPaymentStatus() == PaymentStatus.PAID || reg.getPaymentStatus() == PaymentStatus.FREE) {
@@ -55,6 +58,9 @@ public class RazorpayService {
         }
 
         long amountPaise = reg.getTotalAmount().multiply(BigDecimal.valueOf(100)).longValueExact();
+        if (amountPaise <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Registration has zero payable amount");
+        }
 
         try {
             RazorpayClient client = new RazorpayClient(keyId, keySecret);
@@ -78,7 +84,7 @@ public class RazorpayService {
                     reg.getTotalAmount()
             );
         } catch (Exception ex) {
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Failed to create Razorpay order: " + ex.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Failed to create Razorpay order");
         }
     }
 
@@ -88,10 +94,10 @@ public class RazorpayService {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Razorpay key secret not configured");
         }
 
-        Registration reg = registrationRepository.findByRazorpayOrderId(req.razorpayOrderId())
+        Registration reg = registrationRepository.findByRazorpayOrderIdForUpdate(req.razorpayOrderId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
 
-        if (reg.getPaymentStatus() == PaymentStatus.PAID) {
+        if (reg.getPaymentStatus() == PaymentStatus.PAID || reg.getPaymentStatus() == PaymentStatus.FREE) {
             return;
         }
 
@@ -103,8 +109,6 @@ public class RazorpayService {
 
             boolean valid = Utils.verifyPaymentSignature(attrs, keySecret);
             if (!valid) {
-                reg.setPaymentStatus(PaymentStatus.FAILED);
-                registrationRepository.save(reg);
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid payment signature");
             }
 
@@ -112,7 +116,7 @@ public class RazorpayService {
         } catch (ResponseStatusException rse) {
             throw rse;
         } catch (Exception ex) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Signature verification failed: " + ex.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Signature verification failed");
         }
     }
 
@@ -136,10 +140,19 @@ public class RazorpayService {
                         .getJSONObject("entity");
                 String orderId = paymentEntity.optString("order_id", "");
                 String paymentId = paymentEntity.optString("id", "");
+                long amountPaise = paymentEntity.optLong("amount", -1L);
+                String currency = paymentEntity.optString("currency", "");
 
                 if (!orderId.isBlank()) {
-                    registrationRepository.findByRazorpayOrderId(orderId)
-                            .ifPresent(reg -> markPaidIdempotent(reg, paymentId, "WEBHOOK_VERIFIED"));
+                    registrationRepository.findByRazorpayOrderIdForUpdate(orderId)
+                            .ifPresent(reg -> {
+                                long expectedPaise = reg.getTotalAmount().multiply(BigDecimal.valueOf(100)).longValueExact();
+                                if ("INR".equalsIgnoreCase(currency) && amountPaise == expectedPaise) {
+                                    markPaidIdempotent(reg, paymentId, "WEBHOOK_VERIFIED");
+                                } else {
+                                    log.warn("Razorpay webhook amount/currency mismatch for registration {}", reg.getRegistrationCode());
+                                }
+                            });
                 }
             }
         } catch (ResponseStatusException rse) {
@@ -151,13 +164,14 @@ public class RazorpayService {
     }
 
     private void markPaidIdempotent(Registration reg, String paymentId, String signature) {
-        if (reg.getPaymentStatus() == PaymentStatus.PAID) {
+        if (reg.getPaymentStatus() == PaymentStatus.PAID || reg.getPaymentStatus() == PaymentStatus.FREE) {
             return;
         }
         reg.setPaymentStatus(PaymentStatus.PAID);
         reg.setPaymentMode("RAZORPAY");
         reg.setRazorpayPaymentId(paymentId);
         reg.setRazorpaySignature(signature);
+        reg.setRejectionReason(null);
         reg.setPaidAt(LocalDateTime.now());
         registrationRepository.save(reg);
 

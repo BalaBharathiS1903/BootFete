@@ -20,7 +20,7 @@ public class Answer {
     @JoinColumn(name = "attempt_id", nullable = false)
     private Attempt attempt;
 
-    @ManyToOne(fetch = FetchType.EAGER, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "question_id", nullable = false)
     private Question question;
 
@@ -29,6 +29,9 @@ public class Answer {
 
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
+
+    @Version
+    private Long version = 0L;
 
     @PrePersist
     @PreUpdate

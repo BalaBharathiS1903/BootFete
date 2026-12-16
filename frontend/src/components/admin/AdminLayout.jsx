@@ -2,13 +2,19 @@
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { LayoutDashboard, Users, Calendar, ShieldCheck, CheckSquare, ClipboardList, LogOut, Menu, X } from 'lucide-react';
 import { BootfeetLogo } from '../common/MotionPrimitives';
-import { clearAuthSession } from '../../api/client';
+import { api, clearAuthSession, getStoredUser } from '../../api/client';
 
 export default function AdminLayout({ children, searchValue, onSearchChange, onSearchSubmit }) {
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const user = getStoredUser();
 
-  const logout = () => {
+  const logout = async () => {
+    try {
+      await api.post('/auth/logout');
+    } catch {
+      // ignore if token already expired
+    }
     clearAuthSession();
     navigate('/admin/login');
   };
@@ -124,7 +130,7 @@ export default function AdminLayout({ children, searchValue, onSearchChange, onS
               <div className="w-8 h-8 rounded-full bg-[#1E293B] text-white font-bold text-xs flex items-center justify-center">
                 AD
               </div>
-              <span className="hidden sm:inline text-sm font-semibold text-[#1E293B]">admin</span>
+              <span className="hidden sm:inline text-sm font-semibold text-[#1E293B]">{user?.username || 'admin'}</span>
             </div>
           </div>
         </header>

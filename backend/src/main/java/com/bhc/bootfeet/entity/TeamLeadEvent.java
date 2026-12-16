@@ -20,7 +20,7 @@ public class TeamLeadEvent {
     @JoinColumn(name = "team_lead_id", nullable = false)
     private TeamLead teamLead;
 
-    @ManyToOne(fetch = FetchType.EAGER, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "event_id", nullable = false)
     private Event event;
 
