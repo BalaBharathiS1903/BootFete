@@ -1,0 +1,18 @@
+ALTER TABLE events ADD COLUMN info_head TEXT NULL;
+ALTER TABLE events ADD COLUMN info_coordinator TEXT NULL;
+ALTER TABLE events ADD COLUMN info_organizers TEXT NULL;
+ALTER TABLE events ADD COLUMN info_eligibility TEXT NULL;
+ALTER TABLE events ADD COLUMN info_rules TEXT NULL;
+ALTER TABLE events ADD COLUMN info_evaluation TEXT NULL;
+ALTER TABLE events ADD COLUMN info_submission TEXT NULL;
+ALTER TABLE events ADD COLUMN info_staff TEXT NULL;
+ALTER TABLE events ADD COLUMN info_contact TEXT NULL;
+ALTER TABLE events ADD COLUMN info_instructions TEXT NULL;
+ALTER TABLE events ADD COLUMN info_category TEXT NULL;
+ALTER TABLE events ADD COLUMN info_documenturl TEXT NULL;
+ALTER TABLE events ADD COLUMN info_originalurl TEXT NULL;
+ALTER TABLE events ADD COLUMN info_review TEXT NULL;
+ALTER TABLE events ADD COLUMN published BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE events ADD COLUMN edited_at DATETIME(6) NULL;
+ALTER TABLE events ADD COLUMN edited_by BIGINT NULL;
+ALTER TABLE events ADD CONSTRAINT fk_event_editor FOREIGN KEY (edited_by) REFERENCES users(id);

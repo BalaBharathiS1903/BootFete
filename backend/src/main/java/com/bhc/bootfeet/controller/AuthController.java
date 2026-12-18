@@ -1,6 +1,6 @@
 package com.bhc.bootfeet.controller;
 
-import com.bhc.bootfeet.dto.ChangePasswordRequest;
+
 import com.bhc.bootfeet.dto.LoginRequest;
 import com.bhc.bootfeet.dto.LoginResponse;
 import com.bhc.bootfeet.security.AuthenticatedUser;
@@ -31,16 +31,13 @@ public class AuthController {
         return authService.logout(principal);
     }
 
-    @PostMapping("/request-otp")
-    public Map<String, Object> requestOtp(@RequestBody Map<String, String> body) {
-        return authService.requestOtp(body.get("username"));
-    }
+    public record OtpRequest(@jakarta.validation.constraints.NotBlank
+                             @jakarta.validation.constraints.Size(max=150) String username) {}
 
-    @PostMapping("/change-password")
-    public Map<String, Object> changePassword(
-            @AuthenticationPrincipal AuthenticatedUser principal,
-            @Valid @RequestBody ChangePasswordRequest request) {
-        return authService.changePassword(principal, request);
+    @PostMapping("/otp")
+    public Map<String,String> send(@Valid @RequestBody OtpRequest request) {
+        authService.requestCode(request.username());
+        return Map.of("message","If your account is eligible, check your registered email. Allow 60 seconds between requests.");
     }
 
     @GetMapping("/me")

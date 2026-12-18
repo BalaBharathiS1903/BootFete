@@ -1,0 +1,4 @@
+app:
+  security:
+    require-strong-secrets: true
+    disallow-root-db: true

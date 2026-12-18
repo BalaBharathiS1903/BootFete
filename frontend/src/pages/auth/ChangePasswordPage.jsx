@@ -1,123 +1,113 @@
+import { BootfeetLogo } from '../../components/common/MotionPrimitives';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { KeyRound } from 'lucide-react';
-import { api, clearAuthSession, getRoleHomePath, getStoredUser, USER_KEY } from '../../api/client';
-import { BootfeetLogo } from '../../components/common/MotionPrimitives';
+import client, { formatApiError, getRoleHomePath, getStoredUser, markPasswordChanged } from '../../api/client';
+import { Button, Field, Input, SurfaceCard, ToastBanner } from '../../components/ui';
 
 export default function ChangePasswordPage() {
   const navigate = useNavigate();
-  const user = getStoredUser();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const role = getStoredUser()?.role;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    if (newPassword.length < 8) {
-      setError('New password must be at least 8 characters.');
-      return;
-    }
     if (newPassword !== confirmPassword) {
       setError('New password and confirmation do not match.');
       return;
     }
-
+    if (newPassword.length < 8) {
+      setError('New password must be at least 8 characters long.');
+      return;
+    }
     setLoading(true);
     try {
-      await api.post('/auth/change-password', { currentPassword, newPassword });
-      if (user) {
-        localStorage.setItem(USER_KEY, JSON.stringify({ ...user, mustChangePassword: false }));
-      }
-      navigate(getRoleHomePath(user?.role));
+      const { data } = await client.post('/api/auth/change-password', { currentPassword, newPassword });
+      markPasswordChanged(data.token);
+      navigate(getRoleHomePath(role));
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to update password.');
+      setError(formatApiError(err, 'Failed to change password.'));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen ice-bg flex items-center justify-center px-4 py-12">
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-md glass-card rounded-3xl p-8 sm:p-9 shadow-soft space-y-5"
-      >
-        <div className="flex items-center gap-3">
-          <BootfeetLogo className="w-10 h-10" />
-          <div>
-            <h1 className="font-display font-extrabold text-2xl text-[#1E293B]">Change Password</h1>
-            <p className="text-xs text-[#64748B]">
-              {user?.mustChangePassword
-                ? 'Please set a new personal password before continuing.'
-                : 'Update your account password.'}
+    <div className="min-h-screen w-full ice-canvas flex flex-col justify-center px-4 sm:px-8 lg:px-12 py-10">
+      <BootfeetLogo className="mx-auto mb-4 w-14 h-14 rounded-full"/>
+      <div className="w-full grid lg:grid-cols-12 gap-6 items-stretch">
+        <section className="hidden lg:flex lg:col-span-6 rounded-[28px] bg-white/85 border border-white shadow-frame p-10 flex-col justify-between">
+          <div className="space-y-3">
+            <span className="inline-block px-3 py-1 rounded-full bg-[#DFE5EF] text-[#363D4E] text-[11px] font-bold uppercase tracking-wider">
+              First-Login Security Step
+            </span>
+            <h2 className="font-display font-extrabold text-3xl text-[#1E2432]">
+              Protect Your BOOTFETE Portal Account
+            </h2>
+            <p className="text-sm text-[#525E72] leading-relaxed">
+              Temporary credentials sent by email expire on first login. Choose a strong personal password of at least 8 characters to enter your dashboard or test arena.
             </p>
           </div>
-        </div>
-
-        {error && (
-          <div className="bg-red-50 border border-red-200 text-red-700 text-sm p-3.5 rounded-2xl">
-            {error}
+          <div className="rounded-[20px] bg-[#F4F7FC] border border-[#E2E8F0] p-5 text-xs text-[#525E72] space-y-1.5">
+            <div className="font-bold text-[#1E2432]">Password Guidelines</div>
+            <p>• Minimum 8 characters recommended with letters and numbers.</p>
+            <p>• Never share your generated test portal password during live proctored exams.</p>
           </div>
-        )}
+        </section>
 
-        <div>
-          <label className="block text-xs font-bold uppercase text-[#64748B] mb-1.5">Current Password</label>
-          <input
-            type="password"
-            required
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            className="w-full px-4 py-3 rounded-full border border-white bg-white/90 text-[#1E293B] text-sm shadow-sm"
-          />
-        </div>
+        <SurfaceCard className="lg:col-span-6 w-full p-8 sm:p-10 space-y-5 rounded-[28px] shadow-frame flex flex-col justify-center">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-[#F4F7FC] border border-[#E2E8F0] text-[#363D4E] flex items-center justify-center">
+              <KeyRound className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="font-display font-extrabold text-xl text-[#1E2432]">Update Your Password</h1>
+              <p className="text-xs text-[#525E72]">Set a personal password before accessing your workspace.</p>
+            </div>
+          </div>
 
-        <div>
-          <label className="block text-xs font-bold uppercase text-[#64748B] mb-1.5">New Password (min 8 chars)</label>
-          <input
-            type="password"
-            required
-            minLength={8}
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            className="w-full px-4 py-3 rounded-full border border-white bg-white/90 text-[#1E293B] text-sm shadow-sm"
-          />
-        </div>
+          <ToastBanner tone="error" message={error} onClose={() => setError('')} />
 
-        <div>
-          <label className="block text-xs font-bold uppercase text-[#64748B] mb-1.5">Confirm New Password</label>
-          <input
-            type="password"
-            required
-            minLength={8}
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            className="w-full px-4 py-3 rounded-full border border-white bg-white/90 text-[#1E293B] text-sm shadow-sm"
-          />
-        </div>
-
-        <button
-          type="submit"
-          disabled={loading}
-          className="w-full bg-[#1E293B] text-white font-semibold py-3.5 rounded-full hover:bg-slate-800 flex items-center justify-center gap-2 disabled:opacity-50"
-        >
-          <KeyRound className="w-4 h-4" />
-          {loading ? 'Updating...' : 'Update Password'}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            clearAuthSession();
-            navigate('/login');
-          }}
-          className="w-full text-xs font-semibold text-[#64748B] hover:text-[#1E293B]"
-        >
-          Sign out
-        </button>
-      </form>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <Field id="cp-current" label="Current Password" required>
+              <Input
+                id="cp-current"
+                type="password"
+                required
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+              />
+            </Field>
+            <Field id="cp-new" label="New Password (min 8 chars)" required>
+              <Input
+                id="cp-new"
+                type="password"
+                required
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+            </Field>
+            <Field id="cp-confirm" label="Confirm New Password" required>
+              <Input
+                id="cp-confirm"
+                type="password"
+                required
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+              />
+            </Field>
+            <Button type="submit" size="lg" disabled={loading} className="w-full">
+              {loading ? 'Saving...' : 'Update & Continue'}
+            </Button>
+          </form>
+        </SurfaceCard>
+      </div>
     </div>
   );
 }

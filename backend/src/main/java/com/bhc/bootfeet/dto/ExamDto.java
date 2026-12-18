@@ -12,7 +12,7 @@ public class ExamDto {
 
     public record CreateTestRequest(
             @NotNull Long eventId,
-            @NotNull Long questionBankId,
+            Long questionBankId,
             @NotBlank String title,
             String description,
             String testMode,
@@ -22,8 +22,13 @@ public class ExamDto {
             Boolean active,
             Boolean proctoringEnabled,
             LocalDate examDate,
-            LocalDateTime scheduledStartAt
+            LocalDateTime scheduledStartAt,
+            @Min(1) Integer capacity
     ) {}
+
+    public enum Decision { CONFIRM, REASSIGN, RESTORE }
+    public record ReviewRequest(@NotNull Decision decision,
+            @NotBlank @jakarta.validation.constraints.Size(max=1500) String explanation, Long destinationId) {}
 
     public record ScheduleTestRequest(
             @NotNull LocalDate examDate,
@@ -57,6 +62,7 @@ public class ExamDto {
             long registeredCount,
             long eligibleCount,
             long attendingCount,
+            Integer capacity,
             LocalDateTime createdAt
     ) {}
 
@@ -64,8 +70,10 @@ public class ExamDto {
             Long id,
             int order,
             String questionText,
+            String questionType,
             String difficulty,
             int marks,
+            String starterCode,
             List<QuestionBankDto.OptionItem> options
     ) {}
 
@@ -73,6 +81,7 @@ public class ExamDto {
             Long attemptId,
             Long testId,
             String testTitle,
+            String eventTitle,
             String testMode,
             String testStatus,
             String status,
@@ -84,20 +93,27 @@ public class ExamDto {
             LocalDateTime expiresAt,
             long remainingSeconds,
             Map<Long, String> savedAnswers,
+            Map<Long, String> savedAnswerTexts,
             List<StudentQuestion> questions
     ) {}
 
     public record SaveAnswerRequest(
             @NotNull Long questionId,
-            @NotBlank String selectedOption
+            String selectedOption,
+            String answerText
     ) {}
 
     public record ViolationRequest(
-            @NotBlank String violationType,
-            String details
+            @NotBlank @jakarta.validation.constraints.Size(max=40) String violationType,
+            @jakarta.validation.constraints.Size(max=255) String details
     ) {}
 
+    public record ManualAnswer(Long questionId, String prompt, String response, int marks) {}
+    public record GradeRequest(@jakarta.validation.constraints.NotNull Boolean correct) {}
+
     public record ResultItem(
+            boolean pendingReview,
+            java.util.List<ManualAnswer> pendingAnswers,
             Long id,
             Long attemptId,
             Long testId,
@@ -106,12 +122,13 @@ public class ExamDto {
             String testMode,
             String studentName,
             String registerNo,
-            int score,
+            Integer score,
             int totalMarks,
-            int correctCount,
-            int wrongCount,
-            int unansweredCount,
-            boolean passed,
+            Integer correctCount,
+            Integer wrongCount,
+            Integer unansweredCount,
+            Boolean passed,
+            boolean resultsPublished,
             String attemptStatus,
             int violationCount,
             LocalDateTime createdAt

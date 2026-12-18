@@ -1,176 +1,166 @@
-import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import { Search, ArrowLeft, CreditCard, CheckCircle2, Clock, AlertCircle } from 'lucide-react';
-import { api } from '../api/client';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Award, Clock, MapPin, Search, ShieldCheck } from 'lucide-react';
 import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
-import { EVENT_META } from '../data/eventConfig';
+import client, { formatApiError } from '../api/client';
+import { formatTime12 } from '../data/eventConfig';
+import {
+  BoardCard,
+  Button,
+  EmptyState,
+  Field,
+  Input,
+  LoadingState,
+  StatusBadge,
+  SurfaceCard,
+  TagChip,
+  ToastBanner,
+} from '../components/ui';
 
 export default function StatusPage() {
-  const [searchParams] = useSearchParams();
-  const initialEmail = searchParams.get('email') || '';
-
-  const [email, setEmail] = useState(initialEmail);
-  const [registrations, setRegistrations] = useState(null);
+  const [email, setEmail] = useState('');
+  const [registerNo, setRegisterNo] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [records, setRecords] = useState(null);
 
-  const fetchHistory = async (targetEmail) => {
-    if (!targetEmail) return;
-    setError('');
+  const handleLookup = async (e) => {
+    e.preventDefault();
     setLoading(true);
+    setError('');
     try {
-      const { data } = await api.post('/public/registrations/history', { email: targetEmail });
-      setRegistrations(data);
+      const res = await client.post('/api/public/registrations/history', {
+        email: email.trim(),
+        registerNo: registerNo.trim(),
+      });
+      setRecords(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
-      setError(err.response?.data?.error || 'Unable to fetch registration history.');
+      setError(formatApiError(err, 'Lookup failed. Check both email and register number.'));
     } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => {
-    if (initialEmail) {
-      fetchHistory(initialEmail);
-    }
-  }, [initialEmail]);
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    fetchHistory(email);
-  };
-
   return (
-    <div className="min-h-screen flex flex-col ice-bg text-[#1E293B]">
+    <div className="min-h-screen ice-canvas flex flex-col">
       <Navbar />
-      <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-12">
-        <Link to="/" className="inline-flex items-center gap-2 text-sm font-medium text-[#64748B] hover:text-[#1E293B] mb-6">
-          <ArrowLeft className="w-4 h-4" />
-          Back to {EVENT_META.name}
-        </Link>
+      <main className="flex-1 w-full px-4 sm:px-8 lg:px-12 py-10 space-y-6">
+        <SurfaceCard className="p-6 sm:p-8 space-y-5">
+          <div>
+            <TagChip tone="obsidian">Live Approval Tracker</TagChip>
+            <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-[#1E2432] mt-2">
+              Registration Status &amp; Confirmation
+            </h1>
+            <p className="text-xs sm:text-sm text-[#525E72] mt-1">
+              Enter your registered email and roll number to inspect round venues, approval status, check-in, and portal access.
+            </p>
+          </div>
 
-        <div className="glass-card rounded-3xl p-6 sm:p-10 shadow-soft">
-          <h1 className="font-display font-extrabold text-3xl text-[#1E293B]">My Registrations &amp; Payment</h1>
-          <p className="text-sm text-[#64748B] mt-1">
-            Enter your registered email ID to view your event history and complete any pending payments.
-          </p>
-
-          <form onSubmit={handleSubmit} className="mt-6 flex flex-col sm:flex-row gap-3">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-[#64748B] absolute left-4 top-3.5" />
-              <input
+          <form onSubmit={handleLookup} className="grid sm:grid-cols-3 gap-3 items-end">
+            <Field id="status-email" label="Registered Email" required>
+              <Input
+                id="status-email"
                 type="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="Enter your registered email ID"
-                className="w-full pl-11 pr-4 py-3 rounded-full bg-white/90 border border-white text-[#1E293B] placeholder-[#64748B]/70 focus:outline-none focus:border-[#1E293B] text-sm shadow-sm"
+                placeholder="arun@bhc.edu.in"
               />
-            </div>
-            <button
-              type="submit"
-              disabled={loading}
-              className="bg-[#1E293B] text-white font-semibold px-7 py-3 rounded-full hover:bg-slate-800 disabled:opacity-50 text-sm"
-            >
-              {loading ? 'Searching...' : 'View History'}
-            </button>
+            </Field>
+            <Field id="status-roll" label="Roll / Register No" required>
+              <Input
+                id="status-roll"
+                required
+                value={registerNo}
+                onChange={(e) => setRegisterNo(e.target.value)}
+                placeholder="26MCA001"
+                className="font-mono uppercase"
+              />
+            </Field>
+            <Button type="submit" size="lg" disabled={loading}>
+              <Search className="w-4 h-4" /> {loading ? 'Searching...' : 'Check Status'}
+            </Button>
           </form>
 
-          {error && (
-            <div className="mt-5 flex items-center gap-2 bg-red-50 border border-red-200 text-red-800 p-4 rounded-2xl text-sm">
-              <AlertCircle className="w-5 h-5 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
+          <ToastBanner tone="error" message={error} onClose={() => setError('')} />
+        </SurfaceCard>
 
-          {registrations && (
-            <div className="mt-8 space-y-4">
-              {registrations.length === 0 ? (
-                <div className="text-center py-8 bg-[#FAF9F6] rounded-2xl border border-black/5 text-sm text-neutral-600">
-                  No registrations found for <strong>{email}</strong>.{' '}
-                  <Link to="/register" className="text-black font-semibold underline">
-                    Register now
+        {loading && <LoadingState message="Looking up registrations..." />}
+
+        {records !== null && !loading && (
+          <div className="space-y-4">
+            {records.length === 0 ? (
+              <EmptyState
+                icon={Search}
+                title="No Matching Registrations"
+                description="No records matched that email and roll number combination."
+                action={
+                  <Link to="/register">
+                    <Button>Register Now</Button>
                   </Link>
-                </div>
-              ) : (
-                registrations.map((reg) => {
-                  const isPaidOrFree = reg.paymentStatus === 'PAID' || reg.paymentStatus === 'FREE';
-                  return (
-                    <div
-                      key={reg.registrationCode}
-                      className="bg-white rounded-2xl p-5 border border-[#1B5E43]/10 flex flex-col gap-4 shadow-sm"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <div className="text-xs font-bold uppercase text-[#5B6860]">Registration ID</div>
-                          <div className="font-display font-extrabold text-lg text-[#1C2A22]">
-                            {reg.registrationCode}
-                          </div>
+                }
+              />
+            ) : (
+              records.map((r) => (
+                <BoardCard key={r.id} accent={r.status === 'CONFIRMED' ? 'success' : r.status === 'REJECTED' ? 'danger' : 'info'}>
+                  <div className="space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="font-display font-bold text-lg text-[#1E2432]">{r.eventTitle} · ₹{r.price ?? 150}</h2>
+                        <div className="text-[#525E72] font-mono">
+                          {r.registrationCode} · {r.studentName} ({r.registerNo})
                         </div>
-
-                        <span
-                          className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full ${
-                            isPaidOrFree
-                              ? 'bg-[#DCE8D8] text-[#1B5E43]'
-                              : reg.paymentStatus === 'PENDING'
-                              ? 'bg-[#F5EBD6] text-[#8A611C]'
-                              : 'bg-[#F4D3D0] text-[#9B2C2C]'
-                          }`}
-                        >
-                          {isPaidOrFree ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Clock className="w-3.5 h-3.5" />}
-                          {reg.paymentStatus}
-                        </span>
                       </div>
-
-                      <div className="space-y-2">
-                        {reg.events.map((ev) => (
-                          <div
-                            key={ev.id}
-                            className="bg-[#FAF8F4] px-4 py-2.5 rounded-xl border border-[#1B5E43]/10 flex items-center justify-between text-sm"
-                          >
-                            <div>
-                              <div className="font-bold text-[#1C2A22]">{ev.title}</div>
-                              <div className="text-xs text-[#5B6860]">{ev.eventDate} · {ev.eventTime}</div>
-                            </div>
-                            <span className="font-bold text-[#1B5E43]">
-                              {Number(ev.fee) === 0 ? 'FREE' : `₹${ev.fee}`}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-
-                      <div className="pt-3 border-t border-[#1B5E43]/10 flex flex-wrap items-center justify-between gap-2">
-                        <div className="text-sm font-bold text-[#1C2A22]">
-                          Total: {Number(reg.totalAmount) === 0 ? 'FREE' : `₹${reg.totalAmount}`}
-                          {reg.utrNumber && (
-                            <span className="ml-3 text-xs font-medium text-[#5B6860]">
-                              UTR: {reg.utrNumber}
-                            </span>
-                          )}
-                        </div>
-
-                        {!isPaidOrFree && (
-                          <Link
-                            to={`/pay/${reg.registrationCode}`}
-                            className="inline-flex items-center gap-2 bg-[#1B5E43] text-white text-sm font-semibold px-5 py-2.5 rounded-full hover:bg-[#154b35] transition-colors"
-                          >
-                            <CreditCard className="w-4 h-4" />
-                            {reg.paymentStatus === 'REJECTED' ? 'Resubmit UTR / Pay' : 'Proceed to Pay'}
-                          </Link>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {r.qualified && (
+                          <TagChip tone="success">
+                            <Award className="w-3.5 h-3.5" /> Finalist Qualified
+                          </TagChip>
                         )}
+                        {r.checkedIn && <TagChip tone="success">Checked In</TagChip>}
+                        <StatusBadge status={r.status} />
                       </div>
-                      {reg.paymentStatus === 'REJECTED' && reg.rejectionReason && (
-                        <div className="text-xs text-red-700 bg-red-50 px-3 py-2 rounded-xl">
-                          Rejection reason: {reg.rejectionReason}
-                        </div>
-                      )}
                     </div>
-                  );
-                })
-              )}
-            </div>
-          )}
-        </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {(r.rounds || []).map((rd) => (
+                        <TagChip key={rd.id}>
+                          <strong>{rd.roundType}</strong>
+                          <Clock className="w-3 h-3" /> {formatTime12(rd.startTime)}–{formatTime12(rd.endTime)}
+                          <MapPin className="w-3 h-3" /> {rd.venueName}
+                        </TagChip>
+                      ))}
+                    </div>
+
+                    {r.status === 'CONFIRMED' && (
+                      <div className="p-3.5 rounded-[14px] bg-[#E8F6EE] border border-[#BBF7D0] text-[#166534] flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <ShieldCheck className="w-4 h-4 shrink-0" />
+                          <span>
+                            Confirmed! Portal ID:{' '}
+                            <strong className="font-mono">{r.portalUsername || 'Check confirmation email'}</strong>
+                          </span>
+                        </div>
+                        <Link to="/login">
+                          <Button size="xs" variant="primary">Go to Test Portal →</Button>
+                        </Link>
+                      </div>
+                    )}
+
+                    {r.rejectionReason && (
+                      <div className="p-3 rounded-[14px] bg-[#FEECEE] border border-[#FECDD3] text-[#991B1B]">
+                        Review note: {r.rejectionReason}
+                      </div>
+                    )}
+
+                    {r.teamName && <p>Team · {r.teamName}. Use the private link from your registration receipt to open the workspace.</p>}
+                  </div>
+                </BoardCard>
+              ))
+            )}
+          </div>
+        )}
       </main>
       <Footer />
     </div>

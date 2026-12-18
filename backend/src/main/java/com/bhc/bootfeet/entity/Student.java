@@ -6,6 +6,11 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "students")
 public class Student {
+    @Column(nullable=false)
+    private boolean archived;
+    public boolean isArchived() { return archived; }
+    public void setArchived(boolean value) { archived = value; }
+
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -26,7 +31,7 @@ public class Student {
     @Column(nullable = false, length = 20)
     private String year;
 
-    @Column(nullable = false, length = 150)
+    @Column(nullable = false, unique = true, length = 150)
     private String email;
 
     @Column(nullable = false, length = 25)
@@ -42,8 +47,20 @@ public class Student {
     @PrePersist
     protected void onCreate() {
         this.createdAt = LocalDateTime.now();
+        normalize();
+    }
+
+    @PreUpdate
+    protected void onUpdate() {
+        normalize();
+    }
+
+    private void normalize() {
         if (this.registerNo != null) {
             this.registerNo = this.registerNo.trim().toUpperCase();
+        }
+        if (this.email != null) {
+            this.email = this.email.trim().toLowerCase();
         }
     }
 
@@ -68,7 +85,9 @@ public class Student {
     public void setYear(String year) { this.year = year; }
 
     public String getEmail() { return email; }
-    public void setEmail(String email) { this.email = email; }
+    public void setEmail(String email) {
+        this.email = email != null ? email.trim().toLowerCase() : null;
+    }
 
     public String getPhone() { return phone; }
     public void setPhone(String phone) { this.phone = phone; }

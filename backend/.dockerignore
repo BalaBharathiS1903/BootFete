@@ -1,0 +1,13 @@
+node_modules
+dist
+target
+uploads
+.env
+.env.*
+.local-backups
+*.log
+*.pem
+*.key
+*.p12
+
+heads.private.csv

@@ -1,213 +1,182 @@
 package com.bhc.bootfeet.service;
 
-import com.bhc.bootfeet.dto.PayLookupResponse;
-import com.bhc.bootfeet.dto.RegistrationRequest;
-import com.bhc.bootfeet.dto.RegistrationResponse;
+import com.bhc.bootfeet.dto.RegistrationDto;
 import com.bhc.bootfeet.entity.*;
-import com.bhc.bootfeet.repository.EventRepository;
-import com.bhc.bootfeet.repository.RegistrationEventRepository;
-import com.bhc.bootfeet.repository.RegistrationRepository;
-import com.bhc.bootfeet.repository.StudentRepository;
-import org.springframework.beans.factory.annotation.Value;
+import com.bhc.bootfeet.repository.*;
+import com.bhc.bootfeet.security.AuthenticatedUser;
+import com.bhc.bootfeet.security.EventAccessGuard;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.math.BigDecimal;
-import java.security.SecureRandom;
-import java.time.LocalDateTime;
 import java.util.List;
 
 @Service
 public class RegistrationService {
 
-    private static final SecureRandom RANDOM = new SecureRandom();
-
-    private final StudentRepository studentRepository;
-    private final EventRepository eventRepository;
+    private final RegistrationValidationService validationService;
     private final RegistrationRepository registrationRepository;
-    private final RegistrationEventRepository registrationEventRepository;
-    private final EmailService emailService;
-    private final FileStorageService fileStorageService;
-
-    @Value("${app.upi.id:balabharathi617@okhdfcbank}")
-    private String upiId;
-
-    @Value("${app.upi.name:BOOTFEET MCA BHC}")
-    private String upiName;
+    private final StudentRepository studentRepository;
+    private final TeamRepository teamRepository;
+    private final StudentEventRepository studentEventRepository;
+    private final MessageRepository messageRepository;
+    private final RegistrationConflictRepository conflictRepository;
+    private final RegistrationViewMapper mapper;
+    private final EventAccessGuard eventAccessGuard;
 
     public RegistrationService(
-            StudentRepository studentRepository,
-            EventRepository eventRepository,
+            RegistrationValidationService validationService,
             RegistrationRepository registrationRepository,
-            RegistrationEventRepository registrationEventRepository,
-            EmailService emailService,
-            FileStorageService fileStorageService) {
-        this.studentRepository = studentRepository;
-        this.eventRepository = eventRepository;
+            StudentRepository studentRepository,
+            TeamRepository teamRepository,
+            StudentEventRepository studentEventRepository,
+            MessageRepository messageRepository,
+            RegistrationConflictRepository conflictRepository,
+            RegistrationViewMapper mapper,
+            EventAccessGuard eventAccessGuard) {
+        this.validationService = validationService;
         this.registrationRepository = registrationRepository;
-        this.registrationEventRepository = registrationEventRepository;
-        this.emailService = emailService;
-        this.fileStorageService = fileStorageService;
+        this.studentRepository = studentRepository;
+        this.teamRepository = teamRepository;
+        this.studentEventRepository = studentEventRepository;
+        this.messageRepository = messageRepository;
+        this.conflictRepository = conflictRepository;
+        this.mapper = mapper;
+        this.eventAccessGuard = eventAccessGuard;
     }
 
-    @Transactional
-    public RegistrationResponse register(RegistrationRequest req, RegistrationSource source) {
-        String regNo = req.registerNo().trim().toUpperCase();
+    public RegistrationDto.RegisterBatchResponse register(
+            RegistrationDto.RegisterRequest req,
+            RegistrationSource source,
+            AuthenticatedUser actor) {
+        return validationService.validateAndRegister(req, source, actor);
+    }
 
-        Student student = studentRepository.findByRegisterNoIgnoreCase(regNo)
-                .orElseGet(Student::new);
-        student.setRegisterNo(regNo);
-        student.setName(req.name().trim());
-        student.setCollege(req.college().trim());
-        student.setDepartment(req.department().trim());
-        student.setYear(req.year().trim());
-        student.setEmail(req.email().trim().toLowerCase());
-        student.setPhone(req.phone().trim());
-        student = studentRepository.save(student);
-
-        List<Long> uniqueEventIds = req.eventIds().stream().distinct().toList();
-        List<Event> events = eventRepository.findAllById(uniqueEventIds);
-        if (events.size() != uniqueEventIds.size()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "One or more selected events do not exist");
+    public RegistrationDto.RegisterBatchResponse registerFromEventLead(
+            AuthenticatedUser principal,
+            RegistrationDto.RegisterRequest req) {
+        Event assigned = eventAccessGuard.requireEventLeadAssignedEvent(principal);
+        if (req.eventIds().size() != 1 || !req.eventIds().get(0).equals(assigned.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Event Head can only add manual entries for their assigned event");
         }
+        return validationService.validateAndRegister(req, RegistrationSource.MANUAL, principal);
+    }
 
-        for (Event event : events) {
-            if (!event.isOpen()) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Registration is closed for: " + event.getTitle());
-            }
-            if (registrationEventRepository.existsByStudentIdAndEventId(student.getId(), event.getId())) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "Already registered for: " + event.getTitle());
-            }
+    @Transactional(readOnly = true)
+    public List<RegistrationDto.RegistrationView> lookupByEmailAndRegisterNo(String email, String registerNo) {
+        if ((email == null || email.isBlank()) && (registerNo == null || registerNo.isBlank())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Email and roll/register number are required");
         }
+        if (email == null || email.isBlank() || registerNo == null || registerNo.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Provide both your registered email and roll/register number");
+        }
+        Student student = studentRepository.findByRegisterNoIgnoreCase(registerNo.trim())
+                .filter(s -> s.getEmail().equalsIgnoreCase(email.trim()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No student found matching those details"));
 
-        BigDecimal total = events.stream()
-                .map(Event::getFee)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return studentEventRepository.findByStudentIdOrderByCreatedAtDesc(student.getId()).stream()
+                .map(se -> mapper.toView(se.getRegistration()))
+                .toList();
+    }
 
-        Registration registration = new Registration();
-        registration.setRegistrationCode(generateUniqueCode());
-        registration.setStudent(student);
-        registration.setTotalAmount(total);
-        registration.setSource(source);
+    @Transactional(readOnly = true)
+    public RegistrationDto.TeamPageView getTeamPage(String accessToken) {
+        Team team = teamRepository.findByAccessToken(accessToken.trim()).filter(teamRecord -> !teamRecord.isArchived())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Team page not found"));
 
-        if (total.compareTo(BigDecimal.ZERO) == 0) {
-            registration.setPaymentStatus(PaymentStatus.FREE);
-            registration.setPaymentMode("FREE");
-            registration.setPaidAt(LocalDateTime.now());
+        List<Registration> regs = registrationRepository.findByTeamIdOrderByCreatedAtDesc(team.getId());
+        List<RegistrationDto.PublicRegistration> regViews = regs.stream().map(mapper::toView)
+                .map(RegistrationDto.PublicRegistration::from).toList();
+        List<Long> regIds = regs.stream().map(Registration::getId).toList();
+
+        List<RegistrationDto.TeamMemberView> members = team.getMembers().stream()
+                .map(tm -> {
+                    Student st = tm.getStudent();
+                    return new RegistrationDto.TeamMemberView(
+                            st.getId(),
+                            st.getRegisterNo(),
+                            st.getName(),
+                            st.getDepartment(),
+                            st.getCollege(),
+                            st.getYear(),
+                            st.getEmail(),
+                            null,
+                            tm.isLeader(),
+                            false,
+                            false,
+                            st.getUser() != null && !st.getUser().getUsername().startsWith("pending-") ? st.getUser().getUsername() : null
+                    );
+                })
+                .toList();
+
+        List<com.bhc.bootfeet.dto.MessageDto.MessageView> messages = regIds.isEmpty()
+                ? List.of()
+                : regIds.stream()
+                    .flatMap(rid -> messageRepository.findByRegistrationIdOrderByCreatedAtAsc(rid).stream())
+                    .filter(message -> message.getRecipientScope() == RecipientScope.STUDENT
+                            || message.getRecipientScope() == RecipientScope.EVENT_STUDENTS
+                            || (message.getRecipientScope() == RecipientScope.ALL && message.getRecipient() == null))
+                    .map(MessagingService::toMessageView)
+                    .toList();
+
+        return new RegistrationDto.TeamPageView(
+                team.getId(),
+                team.getTeamCode(),
+                team.getAccessToken(),
+                team.getTeamName(),
+                team.getLeader().getName(),
+                team.getLeader().getRegisterNo(),
+                members,
+                regViews,
+                messages
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public List<RegistrationDto.RegistrationView> searchForAdmin(
+            Long eventId,
+            RegistrationStatus status,
+            RegistrationSource source,
+            String query, org.springframework.data.domain.Pageable page) {
+        String q = (query != null && !query.isBlank()) ? "%" + query.trim().toLowerCase() + "%" : null;
+        return mapper.views(registrationRepository.searchRegistrations(eventId, status, source, q, page));
+    }
+
+    @Transactional(readOnly = true)
+    public List<Registration> searchEntitiesForExport(
+            Long eventId,
+            RegistrationStatus status,
+            RegistrationSource source,
+            String query) {
+        String q = (query != null && !query.isBlank()) ? "%" + query.trim().toLowerCase() + "%" : null;
+        var rows = registrationRepository.searchRegistrations(eventId, status, source, q, org.springframework.data.domain.Pageable.unpaged());
+        // Fetch collections separately so the paged query never needs a collection join.
+        var teamIds = rows.stream().map(Registration::getTeam).filter(java.util.Objects::nonNull)
+                .map(Team::getId).distinct().toList();
+        if (!teamIds.isEmpty()) teamRepository.findByIdIn(teamIds);
+        return rows;
+    }
+
+    @Transactional(readOnly = true)
+    public List<RegistrationDto.RegistrationView> listForEventRole(AuthenticatedUser principal, RegistrationStatus statusFilter) {
+        Event assigned = eventAccessGuard.requireEventLeadAssignedEvent(principal);
+        return mapper.views(registrationRepository.findByEventIdOrderByCreatedAtDesc(assigned.getId()).stream()
+                .filter(r -> statusFilter == null || r.getStatus() == statusFilter)
+                .toList());
+    }
+
+    @Transactional(readOnly = true)
+    public List<RegistrationDto.ConflictView> listConflicts(AuthenticatedUser principal, Long eventId) {
+        List<RegistrationConflict> list;
+        if ("ADMIN".equals(principal.role())) {
+            list = (eventId != null)
+                    ? conflictRepository.findByEventIdOrderByCreatedAtDesc(eventId)
+                    : conflictRepository.findAllByOrderByCreatedAtDesc();
         } else {
-            registration.setPaymentStatus(PaymentStatus.PENDING);
+            Event assigned = eventAccessGuard.requireEventLeadAssignedEvent(principal);
+            list = conflictRepository.findByEventIdOrderByCreatedAtDesc(assigned.getId());
         }
-
-        for (Event event : events) {
-            RegistrationEvent re = new RegistrationEvent();
-            re.setEvent(event);
-            re.setStudent(student);
-            re.setFeeSnapshot(event.getFee());
-            registration.addRegistrationEvent(re);
-        }
-
-        Registration saved = registrationRepository.save(registration);
-
-        if (saved.getPaymentStatus() == PaymentStatus.FREE) {
-            emailService.sendConfirmationEmail(saved.getId());
-        } else if (source == RegistrationSource.GOOGLE_FORM) {
-            emailService.sendPaymentLinkEmail(saved.getId());
-        }
-
-        return toResponse(saved);
-    }
-
-    @Transactional(readOnly = true)
-    public PayLookupResponse lookupForPayment(String registrationCode) {
-        Registration reg = registrationRepository.findByRegistrationCode(registrationCode.trim().toUpperCase())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Registration not found"));
-
-        List<RegistrationResponse.EventSummary> summaries = reg.getRegistrationEvents().stream()
-                .map(re -> {
-                    Event e = re.getEvent();
-                    return new RegistrationResponse.EventSummary(
-                            e.getId(), e.getTitle(), e.getEventDate().toString(),
-                            e.getEventTime(), e.getVenue(), re.getFeeSnapshot());
-                })
-                .toList();
-
-        return new PayLookupResponse(
-                reg.getRegistrationCode(),
-                reg.getStudent().getRegisterNo(),
-                reg.getPaymentStatus(),
-                reg.getTotalAmount(),
-                fileStorageService.getUpiId(upiId),
-                fileStorageService.getUpiName(upiName),
-                fileStorageService.getUploadedQrUrl(),
-                reg.getUtrNumber(),
-                reg.getPaymentScreenshotUrl(),
-                reg.getRejectionReason(),
-                summaries
-        );
-    }
-
-    @Transactional
-    public RegistrationResponse submitManualUtr(String registrationCode, String utrNumber, MultipartFile screenshot) {
-        if (utrNumber == null || utrNumber.trim().length() < 6) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please enter a valid UTR / transaction reference number");
-        }
-        Registration reg = registrationRepository.findByRegistrationCode(registrationCode.trim().toUpperCase())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Registration not found"));
-
-        if (reg.getPaymentStatus() == PaymentStatus.PAID || reg.getPaymentStatus() == PaymentStatus.FREE) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Registration is already paid");
-        }
-
-        if (screenshot != null && !screenshot.isEmpty()) {
-            String screenshotUrl = fileStorageService.saveScreenshot(reg.getRegistrationCode(), screenshot);
-            reg.setPaymentScreenshotUrl(screenshotUrl);
-        } else if (reg.getPaymentScreenshotUrl() == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please upload your payment screenshot");
-        }
-
-        reg.setPaymentMode("UPI_MANUAL");
-        reg.setUtrNumber(utrNumber.trim());
-        reg.setPaymentStatus(PaymentStatus.PENDING);
-        reg.setRejectionReason(null);
-        return toResponse(registrationRepository.save(reg));
-    }
-
-    @Transactional(readOnly = true)
-    public List<RegistrationResponse> getHistoryByEmail(String email) {
-        return registrationRepository.findByStudentEmailIgnoreCaseOrderByCreatedAtDesc(email.trim())
-                .stream()
-                .map(this::toResponse)
-                .toList();
-    }
-
-    public RegistrationResponse toResponse(Registration reg) {
-        List<RegistrationResponse.EventSummary> summaries = reg.getRegistrationEvents().stream()
-                .map(re -> {
-                    Event e = re.getEvent();
-                    return new RegistrationResponse.EventSummary(
-                            e.getId(), e.getTitle(), e.getEventDate().toString(),
-                            e.getEventTime(), e.getVenue(), re.getFeeSnapshot());
-                })
-                .toList();
-        return new RegistrationResponse(
-                reg.getRegistrationCode(),
-                reg.getPaymentStatus(),
-                reg.getTotalAmount(),
-                reg.getUtrNumber(),
-                reg.getRejectionReason(),
-                summaries
-        );
-    }
-
-    private String generateUniqueCode() {
-        String code;
-        do {
-            int num = 1000 + RANDOM.nextInt(9000);
-            code = "BF-2027-" + num;
-        } while (registrationRepository.findByRegistrationCode(code).isPresent());
-        return code;
+        return list.stream().map(mapper::toConflictView).toList();
     }
 }

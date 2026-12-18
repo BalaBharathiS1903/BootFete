@@ -29,6 +29,12 @@ public class AuditLog {
     @Column(columnDefinition = "TEXT")
     private String details;
 
+    @Column(name = "override_flag", nullable = false)
+    private boolean overrideFlag = false;
+
+    @Column(columnDefinition = "TEXT")
+    private String reason;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -57,6 +63,12 @@ public class AuditLog {
 
     public String getDetails() { return details; }
     public void setDetails(String details) { this.details = details; }
+
+    public boolean isOverrideFlag() { return overrideFlag; }
+    public void setOverrideFlag(boolean overrideFlag) { this.overrideFlag = overrideFlag; }
+
+    public String getReason() { return reason; }
+    public void setReason(String reason) { this.reason = reason; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
 }

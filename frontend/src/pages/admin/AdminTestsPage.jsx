@@ -1,636 +1,688 @@
-import { useEffect, useState } from 'react';
+import RecordActions from '../../components/common/RecordActions';
+import { useEffect, useRef, useState } from 'react';
 import {
-  Activity, Award, Ban, Calendar, Check, Eye, Lock, Pause,
-  Play, Plus, Send, Square, X, XCircle
+  Activity,
+  Award,
+  BookOpen,
+  Pause,
+  Play,
+  Plus,
+  Send,
+  Square,
+  TerminalSquare,
+  Upload,
+  XCircle,
 } from 'lucide-react';
-import { api } from '../../api/client';
+import PrintReport from '../../components/common/PrintReport';
+import { examRequest } from './examRequest';
 import AdminLayout from '../../components/admin/AdminLayout';
-
-const statusBadge = (status) => {
-  if (status === 'LIVE') return 'bg-emerald-100 text-emerald-800';
-  if (status === 'PAUSED') return 'bg-amber-100 text-amber-800';
-  if (status === 'COMPLETED') return 'bg-blue-100 text-blue-800';
-  if (status === 'CANCELLED') return 'bg-red-100 text-red-700';
-  if (status === 'SCHEDULED') return 'bg-purple-100 text-purple-800';
-  return 'bg-[#DCE8F7] text-[#1E293B]';
-};
+import client, { formatApiError } from '../../api/client';
+import {
+  BoardCard,
+  Button,
+  EmptyState,
+  Input,
+  LoadingState,
+  Modal,
+  Select,
+  StatusBadge,
+  SurfaceCard,
+  TagChip,
+  Textarea,
+  ToastBanner,
+  WellColumn,
+} from '../../components/ui';
 
 export default function AdminTestsPage() {
   const [tab, setTab] = useState('tests');
   const [tests, setTests] = useState([]);
   const [banks, setBanks] = useState([]);
   const [events, setEvents] = useState([]);
-  const [bankFilter, setBankFilter] = useState('');
-  const [selectedBank, setSelectedBank] = useState(null);
-  const [createModal, setCreateModal] = useState(false);
-  const [scheduleModal, setScheduleModal] = useState(null);
-  const [monitorTestId, setMonitorTestId] = useState(null);
-  const [monitorData, setMonitorData] = useState(null);
-  const [resultsData, setResultsData] = useState(null);
-  const [toast, setToast] = useState('');
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [newTest, setNewTest] = useState({
+  const [toast, setToast] = useState('');
+
+  const [schedule, setSchedule] = useState(null);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [showCreateTest, setShowCreateTest] = useState(false);
+  const [testForm, setTestForm] = useState({
+    capacity: "",
     eventId: '',
     questionBankId: '',
     title: '',
     description: '',
     testMode: 'LIVE',
     durationMinutes: 30,
-    passingMarks: 1,
+    passingMarks: '',
     maxViolations: 3,
-    active: false,
     proctoringEnabled: true,
-    examDate: '2027-01-20',
-    scheduledStartAt: ''
+    examDate: '',
+    scheduledStartTime: '10:30',
   });
 
-  const showToast = (msg) => {
+  const [monitorData, setMonitorData] = useState(null);
+  const [resultsData, setResultsData] = useState(null);
+
+  const [selectedBankId, setSelectedBankId] = useState(null);
+  const [bankDetails, setBankDetails] = useState(null);
+  const [newBank, setNewBank] = useState({ eventId: '', title: '', description: '' });
+  const [qForm, setQForm] = useState({
+    questionText: '',
+    questionType: 'MCQ',
+    optionA: '',
+    optionB: '',
+    optionC: '',
+    optionD: '',
+    correctOption: 'A',
+    starterCode: '',
+    marks: 1,
+  });
+
+  const loadAll = async () => {
+    setLoading(true);
+    try {
+      const [tRes, bRes, eRes] = await Promise.all([
+        client.get('/api/admin/tests'),
+        client.get('/api/admin/question-banks'),
+        client.get('/api/admin/events'),
+      ]);
+      setTests(tRes.data || []);
+      setBanks(bRes.data || []);
+      setEvents(eRes.data || []);
+    } catch (err) {
+      setError(formatApiError(err, 'Failed to load tests and question banks'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, []);
+
+  const flash = (msg) => {
     setToast(msg);
     setTimeout(() => setToast(''), 4000);
   };
 
-  const loadAll = async () => {
-    const [tRes, bRes, eRes] = await Promise.all([
-      api.get('/admin/tests'),
-      api.get('/admin/question-banks', { params: bankFilter ? { status: bankFilter } : {} }),
-      api.get('/admin/events')
-    ]);
-    setTests(tRes.data || []);
-    setBanks(bRes.data || []);
-    setEvents(eRes.data || []);
-  };
+  const approvedBanks = banks.filter((b) => b.status === 'APPROVED' && b.questionCount > 0 && String(b.eventId) === String(testForm.eventId));
 
-  useEffect(() => {
-    loadAll();
-  }, [bankFilter]);
-
-  useEffect(() => {
-    if (!monitorTestId) return undefined;
-    const fetchMonitor = () => {
-      api.get(`/admin/tests/${monitorTestId}/live-monitor`).then((res) => setMonitorData(res.data));
-    };
-    fetchMonitor();
-    const timer = setInterval(fetchMonitor, 5000);
-    return () => clearInterval(timer);
-  }, [monitorTestId]);
-
-  const approvedBanksForEvent = banks.filter(
-    (b) => b.status === 'APPROVED' && (!newTest.eventId || String(b.eventId) === String(newTest.eventId))
-  );
-
+  const [working, setWorking] = useState(false);
+  const [monitorSearch,setMonitorSearch] = useState('');
   const handleCreateTest = async (e) => {
     e.preventDefault();
     setError('');
+    if (working) return;
+    setWorking(true);
     try {
-      await api.post('/admin/tests', {
-        ...newTest,
-        eventId: Number(newTest.eventId),
-        questionBankId: Number(newTest.questionBankId),
-        durationMinutes: Number(newTest.durationMinutes),
-        passingMarks: Number(newTest.passingMarks),
-        maxViolations: Number(newTest.maxViolations),
-        examDate: newTest.examDate || null,
-        scheduledStartAt: newTest.scheduledStartAt ? `${newTest.scheduledStartAt}:00` : null
-      });
-      setCreateModal(false);
-      showToast('Examination created and question bank locked.');
-      loadAll();
+      await client.post('/api/admin/tests', examRequest(testForm));
+      setShowCreateTest(false);
+      flash('Online test created cleanly.');
+      await loadAll();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to create test.');
-    }
+      setError(formatApiError(err, 'Failed to create test'));
+    } finally { setWorking(false); }
   };
 
-  const handleScheduleSave = async (e) => {
+  const updateSchedule = async (e) => {
     e.preventDefault();
-    if (!scheduleModal) return;
+    setSavingSchedule(true);
+    setError('');
     try {
-      await api.patch(`/admin/tests/${scheduleModal.id}/schedule`, {
-        examDate: scheduleModal.examDate,
-        scheduledStartAt: scheduleModal.scheduledStartAt.length === 16 ? `${scheduleModal.scheduledStartAt}:00` : scheduleModal.scheduledStartAt,
-        durationMinutes: Number(scheduleModal.durationMinutes)
+      await client.patch('/api/admin/tests/' + schedule.id + '/schedule', {
+        examDate: schedule.start.slice(0, 10), scheduledStartAt: schedule.start,
       });
-      setScheduleModal(null);
-      showToast('Examination scheduled.');
-      loadAll();
+      setSchedule(null);
+      flash('Schedule updated. Start the test manually at the chosen time.');
+      await loadAll();
     } catch (err) {
-      showToast(err.response?.data?.error || 'Failed to schedule examination.');
+      setError(formatApiError(err, 'Failed to schedule test'));
+    } finally {
+      setSavingSchedule(false);
     }
   };
 
-  const handleExamAction = async (id, action, confirmMsg) => {
-    if (confirmMsg && !window.confirm(confirmMsg)) return;
+  const testAction = async (id, action) => {
+    if (working || (['cancel','end','publish-results'].includes(action) && !confirm('Confirm test action: '+action+'?'))) return;
+    setWorking(true);
+    setError('');
     try {
-      await api.post(`/admin/tests/${id}/${action}`);
-      showToast(`Examination updated (${action}).`);
-      loadAll();
-      if (monitorTestId === id) {
-        const { data } = await api.get(`/admin/tests/${id}/live-monitor`);
-        setMonitorData(data);
-      }
+      await client.post(`/api/admin/tests/${id}/${action}`);
+      flash(`Test action "${action}" applied.`);
+      await loadAll();
     } catch (err) {
-      showToast(err.response?.data?.error || `Action failed: ${action}`);
+      setError(formatApiError(err, `Failed to ${action} test`));
+    } finally { setWorking(false); }
+  };
+
+  const [monitorId, openMonitor] = useState(null);
+  useEffect(() => {
+    if (!monitorId) return;
+    let active = true;
+    let timer;
+    const refresh = async () => {
+      try {
+        const res = await client.get(`/api/admin/tests/${monitorId}/live-monitor`);
+        if (active) setMonitorData(res.data);
+      } catch (err) {
+        if (active) {
+          setError(formatApiError(err, 'Unable to load live monitor'));
+          openMonitor(null);
+          setMonitorData(null);
+        }
+        return;
+      }
+      if (active) timer = setTimeout(refresh, 10000);
+    };
+    refresh();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [monitorId]);
+
+  const [grading, setGrading] = useState(false);
+  const [gradeError, setGradeError] = useState('');
+  const grade = async (result, questionId, correct) => {
+    setGrading(true);
+    setGradeError('');
+    try {
+      const { data } = await client.put('/api/admin/tests/' + result.testId + '/results/' + result.id + '/answers/' + questionId, { correct });
+      setResultsData(rows => rows?.map(row => row.id === data.id ? data : row) ?? null);
+    } catch (err) {
+      setGradeError(formatApiError(err, 'Unable to record grade'));
+    } finally {
+      setGrading(false);
     }
   };
 
-  const openBankReview = async (id) => {
-    const { data } = await api.get(`/admin/question-banks/${id}`);
-    setSelectedBank(data);
+  const openResults = async (id) => {
+    try {
+      const res = await client.get(`/api/admin/tests/${id}/results`);
+      setResultsData(res.data || []);
+    } catch (err) {
+      setError(formatApiError(err, 'Unable to load results'));
+    }
   };
 
-  const handleBankDecision = async (id, action) => {
-    const remarks =
-      action === 'approve'
-        ? 'Approved for testing'
-        : window.prompt(`Enter remarks for ${action}:`);
+  const activeBank = useRef(null);
+  const loadBankDetails = async (id) => {
+    activeBank.current = id;
+    setBankDetails(null);
+    setSelectedBankId(id);
+    try {
+      const res = await client.get(`/api/admin/question-banks/${id}`);
+      if (activeBank.current === id) setBankDetails(res.data);
+    } catch (err) {
+      if (activeBank.current === id) setError(formatApiError(err, 'Unable to load question bank'));
+    }
+  };
+
+  const createAdminBank = async (e) => {
+    e.preventDefault();
+    try {
+      const res = await client.post('/api/admin/question-banks', {
+        eventId: Number(newBank.eventId),
+        title: newBank.title.trim(),
+        description: newBank.description.trim(),
+      });
+      setNewBank({ eventId: '', title: '', description: '' });
+      await loadAll();
+      await loadBankDetails(res.data.id);
+      flash('Question bank created.');
+    } catch (err) {
+      setError(formatApiError(err, 'Failed to create question bank'));
+    }
+  };
+
+  const addQuestionToBank = async (e) => {
+    e.preventDefault();
+    if (!selectedBankId) return;
+    try {
+      await client.post(`/api/admin/question-banks/${selectedBankId}/questions`, {
+        ...qForm,
+        marks: Number(qForm.marks) || 1,
+      });
+      setQForm({
+        questionText: '',
+        questionType: 'MCQ',
+        optionA: '',
+        optionB: '',
+        optionC: '',
+        optionD: '',
+        correctOption: 'A',
+        starterCode: '',
+        marks: 1,
+      });
+      if (activeBank.current === selectedBankId) await loadBankDetails(selectedBankId);
+      await loadAll();
+    } catch (err) {
+      setError(formatApiError(err, 'Failed to add question'));
+    }
+  };
+
+  const importQuestionsFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedBankId) return;
+    const fd = new FormData();
+    fd.append('file', file);
+    try {
+      const res = await client.post(`/api/admin/question-banks/${selectedBankId}/import`, fd);
+      const { importedRows, errors = [] } = res.data;
+      setError(errors.length ? errors.map(row => 'Row ' + row.rowNumber + ' — ' + row.message).join(' | ') : '');
+      if (importedRows) flash('Imported ' + importedRows + ' question(s). Rejected ' + errors.length + '.');
+      if (activeBank.current === selectedBankId) await loadBankDetails(selectedBankId);
+      await loadAll();
+    } catch (err) {
+      setError(formatApiError(err, 'Import failed'));
+    }
+  };
+
+  const reviewBank = async (id, action) => {
+    const remarks = window.prompt(`Remarks for ${action}:`, action === 'approve' ? 'Approved for contest' : '');
     if (remarks === null) return;
-    await api.patch(`/admin/question-banks/${id}/${action}`, { remarks });
-    showToast(`Question bank updated (${action}).`);
-    setSelectedBank(null);
-    loadAll();
-  };
-
-  const openResults = async (test) => {
-    const { data } = await api.get(`/admin/tests/${test.id}/results`);
-    setResultsData({ test, rows: data || [] });
+    try {
+      await client.patch(`/api/admin/question-banks/${id}/${action}`, { remarks });
+      flash(`Bank ${action} updated.`);
+      await loadAll();
+      if (activeBank.current === id) await loadBankDetails(id);
+    } catch (err) {
+      setError(formatApiError(err, 'Review action failed'));
+    }
   };
 
   return (
     <AdminLayout>
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
-        <div>
-          <h1 className="font-display font-extrabold text-3xl text-[#1E293B]">Examination Control</h1>
-          <p className="text-sm text-[#64748B] mt-1">
-            Schedule, start, pause, resume, end, monitor live attempts, and publish results
-          </p>
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="font-display font-extrabold text-2xl text-[#1E2432]">
+              Online Test Control &amp; Proctoring
+            </h1>
+            <p className="text-xs text-[#525E72]">
+              Manage LIVE &amp; PRACTICE tests, approve Question Banks, monitor violations in real time, and publish results.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant={tab === 'tests' ? 'primary' : 'secondary'} onClick={() => setTab('tests')}>
+              Tests ({tests.length})
+            </Button>
+            <Button size="sm" variant={tab === 'banks' ? 'primary' : 'secondary'} onClick={() => setTab('banks')}>
+              Question Banks ({banks.length})
+            </Button>
+            {tab === 'tests' && (
+              <Button size="sm" variant="subtle" onClick={() => setShowCreateTest(true)}>
+                <Plus className="w-4 h-4" /> + New Test
+              </Button>
+            )}
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2.5">
-          <button
-            type="button"
-            onClick={() => setTab('banks')}
-            className="inline-flex items-center gap-2 bg-white border border-slate-200 text-[#1E293B] text-sm font-semibold px-4 py-2.5 rounded-full hover:bg-slate-50"
-          >
-            <Check className="w-4 h-4" /> Approve Questions
-          </button>
-          <button
-            onClick={() => { setError(''); setCreateModal(true); }}
-            className="inline-flex items-center gap-2 bg-[#1E293B] text-white text-sm font-semibold px-5 py-2.5 rounded-full hover:bg-slate-800 shadow-sm"
-          >
-            <Plus className="w-4 h-4" /> Create Test
-          </button>
-        </div>
-      </div>
 
-      {toast && (
-        <div className="mb-4 bg-[#1E293B] text-white text-sm font-semibold px-4 py-3 rounded-2xl">
-          {toast}
-        </div>
-      )}
+        <ToastBanner tone="success" message={toast} onClose={() => setToast('')} />
+        <ToastBanner tone="error" message={error} onClose={() => setError('')} />
 
-      <div className="flex items-center gap-5 border-b border-slate-200 pb-2 mb-6">
-        {[
-          { key: 'tests', label: `Examination Control (${tests.length})` },
-          { key: 'banks', label: `Question Banks (${banks.length})` }
-        ].map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => setTab(t.key)}
-            className={`text-sm font-bold pb-2 -mb-2.5 transition ${
-              tab === t.key ? 'text-[#1E293B] border-b-2 border-[#1E293B]' : 'text-[#64748B]'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+        {loading ? (
+          <LoadingState message="Loading exam engine..." />
+        ) : tab === 'tests' ? (
+          tests.length === 0 ? (
+            <EmptyState
+              icon={TerminalSquare}
+              title="No online tests yet"
+              description="Approve a question bank first, then create a LIVE or PRACTICE test."
+            />
+          ) : (
+            <WellColumn icon={TerminalSquare} title="Scheduled & Active Tests" count={tests.length}>
+              <div className="space-y-3">
+                {tests.map((t) => (
+                  <BoardCard key={t.id} accent={t.status === 'LIVE' ? 'success' : t.status === 'PAUSED' ? 'warning' : 'obsidian'}>
+                    <div className="flex flex-wrap items-start justify-between gap-3 text-xs">
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-display font-bold text-base text-[#1E2432]">{t.title}</span>
+                          <TagChip>{t.testMode}</TagChip>
+                          <StatusBadge status={t.status} />
+                          {t.resultsPublished && <TagChip tone="success">Results Published</TagChip>}
+                        </div>
+                        <div className="text-[#525E72]">
+                          Event: <strong>{t.eventTitle}</strong> · {t.durationMinutes} min · {t.questionCount} Qs · Total {t.totalMarks} marks · Max Strikes: {t.maxViolations}
+                        </div>
+                      </div>
 
-      {tab === 'tests' && (
-        <div className="space-y-4">
-          {tests.map((t) => (
-            <div key={t.id} className="bg-white/85 rounded-3xl p-6 border border-white shadow-sm space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2 mb-1.5">
-                    <span className="text-[11px] font-bold uppercase bg-[#DCE8F7] text-[#1E293B] px-3 py-1 rounded-full">
-                      {t.eventTitle} · {t.testMode}
-                    </span>
-                    <span className={`text-[11px] font-bold px-3 py-1 rounded-full ${statusBadge(t.status)}`}>
-                      {t.status}
-                    </span>
-                    <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-slate-100 text-[#1E293B]">
-                      Q-Bank: {t.questionBankStatus}
-                    </span>
-                    {t.resultsPublished && (
-                      <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700">
-                        Results Published
-                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {['DRAFT','READY','SCHEDULED'].includes(t.status) && <RecordActions kind="test" item={t} url={'/api/admin/tests/'+t.id} refresh={loadAll}/>}
+                        {t.status === 'SCHEDULED' && <TagChip>{t.scheduledStartAt?.replace('T', ' ')} IST</TagChip>}
+                        {(['DRAFT', 'READY', 'SCHEDULED'].includes(t.status)) && (
+                          <>
+                            <Button size="xs" variant="secondary" onClick={() => {
+                              setError('');
+                              setSchedule({ id: t.id, title: t.title, start: t.scheduledStartAt?.slice(0, 16) || '' });
+                            }}>{t.status === 'SCHEDULED' ? 'Reschedule' : 'Schedule'}</Button>
+                            <Button size="xs" variant="success" onClick={() => testAction(t.id, 'start')}>
+                              <Play className="w-3 h-3" /> Start Live
+                            </Button>
+                          </>
+                        )}
+                        {t.status === 'LIVE' && (
+                          <>
+                            <Button size="xs" variant="subtle" onClick={() => testAction(t.id, 'pause')}>
+                              <Pause className="w-3 h-3" /> Pause
+                            </Button>
+                            <Button size="xs" variant="dangerSolid" onClick={() => testAction(t.id, 'end')}>
+                              <Square className="w-3 h-3" /> End
+                            </Button>
+                          </>
+                        )}
+                        {t.status === 'PAUSED' && (
+                          <Button size="xs" variant="success" onClick={() => testAction(t.id, 'resume')}>
+                            <Play className="w-3 h-3" /> Resume
+                          </Button>
+                        )}
+                        {t.status === 'COMPLETED' && !t.resultsPublished && (
+                          <Button size="xs" variant="primary" onClick={() => testAction(t.id, 'publish-results')}>
+                            <Send className="w-3 h-3" /> Publish Results
+                          </Button>
+                        )}
+                        <Button size="xs" variant="secondary" onClick={() => openMonitor(t.id)}>
+                          <Activity className="w-3 h-3" /> Live Monitor
+                        </Button>
+                        <Button size="xs" variant="secondary" onClick={() => openResults(t.id)}>
+                          <Award className="w-3 h-3" /> Results
+                        </Button>
+                        {t.status !== 'CANCELLED' && t.status !== 'COMPLETED' && (
+                          <Button size="xs" variant="danger" onClick={() => testAction(t.id, 'cancel')}>
+                            <XCircle className="w-3 h-3" /> Cancel
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  </BoardCard>
+                ))}
+              </div>
+            </WellColumn>
+          )
+        ) : (
+          <div className="grid lg:grid-cols-12 gap-6 text-xs">
+            <div className="lg:col-span-5 space-y-4">
+              <SurfaceCard className="p-5 space-y-3">
+                <h2 className="font-display font-bold text-sm text-[#1E2432]">Create Question Bank (Admin)</h2>
+                <form onSubmit={createAdminBank} className="space-y-2.5">
+                  <Select required value={newBank.eventId} onChange={(e) => setNewBank({ ...newBank, eventId: e.target.value })} className="text-xs">
+                    <option value="">Select Event *</option>
+                    {events.filter(ev => !ev.completedAt).map((ev) => <option key={ev.id} value={ev.id}>{ev.title}</option>)}
+                  </Select>
+                  <Input required value={newBank.title} onChange={(e) => setNewBank({ ...newBank, title: e.target.value })} placeholder="Bank Title *" className="text-xs" />
+                  <Button type="submit" className="w-full">Create Bank</Button>
+                </form>
+              </SurfaceCard>
+
+              <WellColumn icon={BookOpen} title="Question Banks" count={banks.length}>
+                {banks.map((b) => (
+                  <div
+                    key={b.id}
+                    onClick={() => loadBankDetails(b.id)}
+                    className={`p-3.5 rounded-[16px] border cursor-pointer space-y-1.5 transition ${
+                      selectedBankId === b.id ? 'bg-[#363D4E] text-white border-[#363D4E]' : 'bg-white border-[#E2E8F0]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold">{b.title}</span>
+                      <StatusBadge status={b.status} />
+                    </div>
+                    <div className={selectedBankId === b.id ? 'text-white/80' : 'text-[#525E72]'}>
+                      {b.eventTitle} · {b.questionCount} questions
+                    </div>
+                    {b.status === 'SUBMITTED_TO_ADMIN' && (
+                      <div className="flex gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
+                        <Button size="xs" variant="success" onClick={() => reviewBank(b.id, 'approve')}>Approve</Button>
+                        <Button size="xs" variant="secondary" onClick={() => reviewBank(b.id, 'request-changes')}>Request Changes</Button>
+                      </div>
                     )}
                   </div>
-                  <h2 className="font-display font-bold text-xl text-[#1E293B]">{t.title}</h2>
-                  <p className="text-xs text-[#64748B] mt-1">
-                    Bank: {t.questionBankTitle} ({t.questionCount} Qs · {t.totalMarks} marks) · Duration: {t.durationMinutes} mins
-                    {t.examDate ? ` · Date: ${t.examDate}` : ''}
-                    {t.scheduledStartAt ? ` · Scheduled: ${t.scheduledStartAt.replace('T', ' ').slice(0, 16)}` : ''}
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 text-center shrink-0">
-                  <div className="px-3 py-2 rounded-2xl bg-slate-50">
-                    <div className="text-[10px] font-bold uppercase text-[#64748B]">Registered</div>
-                    <div className="font-bold text-sm text-[#1E293B]">{t.registeredCount}</div>
-                  </div>
-                  <div className="px-3 py-2 rounded-2xl bg-emerald-50">
-                    <div className="text-[10px] font-bold uppercase text-emerald-700">Eligible</div>
-                    <div className="font-bold text-sm text-emerald-800">{t.eligibleCount}</div>
-                  </div>
-                  <div className="px-3 py-2 rounded-2xl bg-blue-50">
-                    <div className="text-[10px] font-bold uppercase text-blue-700">Attending</div>
-                    <div className="font-bold text-sm text-blue-800">{t.attendingCount}</div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center gap-2">
-                {t.status !== 'LIVE' && t.status !== 'PAUSED' && t.status !== 'COMPLETED' && t.status !== 'CANCELLED' && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setScheduleModal({
-                        id: t.id,
-                        title: t.title,
-                        examDate: t.examDate || '2027-01-20',
-                        scheduledStartAt: t.scheduledStartAt ? t.scheduledStartAt.slice(0, 16) : '2027-01-20T10:00',
-                        durationMinutes: t.durationMinutes
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 text-xs font-bold bg-purple-50 text-purple-800 px-3.5 py-2 rounded-full hover:bg-purple-100"
-                  >
-                    <Calendar className="w-3.5 h-3.5" /> Schedule Test
-                  </button>
-                )}
-
-                {(t.status === 'READY' || t.status === 'SCHEDULED' || t.status === 'APPROVED') && (
-                  <button
-                    type="button"
-                    onClick={() => handleExamAction(t.id, 'start', `Start "${t.title}" now? Eligible students will be notified.`)}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold bg-emerald-600 text-white px-4 py-2 rounded-full hover:bg-emerald-700"
-                  >
-                    <Play className="w-3.5 h-3.5" /> Start Test
-                  </button>
-                )}
-
-                {t.status === 'LIVE' && (
-                  <button
-                    type="button"
-                    onClick={() => handleExamAction(t.id, 'pause')}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold bg-amber-500 text-white px-4 py-2 rounded-full hover:bg-amber-600"
-                  >
-                    <Pause className="w-3.5 h-3.5" /> Pause Test
-                  </button>
-                )}
-
-                {t.status === 'PAUSED' && (
-                  <button
-                    type="button"
-                    onClick={() => handleExamAction(t.id, 'resume')}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold bg-emerald-600 text-white px-4 py-2 rounded-full hover:bg-emerald-700"
-                  >
-                    <Play className="w-3.5 h-3.5" /> Resume Test
-                  </button>
-                )}
-
-                {(t.status === 'LIVE' || t.status === 'PAUSED') && (
-                  <button
-                    type="button"
-                    onClick={() => handleExamAction(t.id, 'end', `End "${t.title}" now? All active attempts will be auto-submitted.`)}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold bg-[#1E293B] text-white px-4 py-2 rounded-full hover:bg-slate-800"
-                  >
-                    <Square className="w-3.5 h-3.5" /> End Test
-                  </button>
-                )}
-
-                {t.status !== 'COMPLETED' && t.status !== 'CANCELLED' && (
-                  <button
-                    type="button"
-                    onClick={() => handleExamAction(t.id, 'cancel', `Cancel "${t.title}"?`)}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold bg-red-50 text-red-700 border border-red-200 px-3.5 py-2 rounded-full hover:bg-red-100"
-                  >
-                    <Ban className="w-3.5 h-3.5" /> Cancel Test
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setMonitorTestId(t.id)}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#3B82F6] bg-blue-50 px-3.5 py-2 rounded-full hover:bg-blue-100"
-                >
-                  <Activity className="w-3.5 h-3.5" /> View Live Monitor
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => openResults(t)}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1E293B] bg-[#DCE8F7] px-3.5 py-2 rounded-full hover:bg-blue-200"
-                >
-                  <Award className="w-3.5 h-3.5" /> Results
-                </button>
-
-                {t.status === 'COMPLETED' && !t.resultsPublished && (
-                  <button
-                    type="button"
-                    onClick={() => handleExamAction(t.id, 'publish-results')}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold bg-[#3B82F6] text-white px-4 py-2 rounded-full hover:bg-blue-600"
-                  >
-                    <Send className="w-3.5 h-3.5" /> Publish Results
-                  </button>
-                )}
-              </div>
+                ))}
+              </WellColumn>
             </div>
-          ))}
 
-          {tests.length === 0 && (
-            <div className="bg-white/80 rounded-3xl p-10 text-center text-sm text-[#64748B] border border-white">
-              No examinations created yet. Approve a Question Bank first, then click &ldquo;Create Test&rdquo;.
-            </div>
-          )}
-        </div>
-      )}
-
-      {tab === 'banks' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap gap-2">
-            {['', 'SUBMITTED_TO_ADMIN', 'APPROVED', 'REJECTED', 'DRAFT'].map((st) => (
-              <button
-                key={st || 'ALL'}
-                type="button"
-                onClick={() => setBankFilter(st)}
-                className={`px-4 py-1.5 rounded-full text-xs font-bold ${
-                  bankFilter === st ? 'bg-[#1E293B] text-white' : 'bg-white text-[#64748B] border border-slate-200'
-                }`}
-              >
-                {st || 'All'}
-              </button>
-            ))}
-          </div>
-
-          <div className="grid md:grid-cols-2 gap-5">
-            {banks.map((b) => (
-              <div key={b.id} className="bg-white/85 rounded-3xl p-6 border border-white shadow-sm flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="text-[11px] font-bold uppercase bg-[#DCE8F7] text-[#1E293B] px-3 py-1 rounded-full">
-                      {b.eventTitle}
-                    </span>
-                    <span className="text-xs font-bold text-[#1E293B] flex items-center gap-1">
-                      {b.locked && <Lock className="w-3.5 h-3.5" />} {b.status}
-                    </span>
-                  </div>
-                  <h2 className="font-display font-bold text-xl text-[#1E293B]">{b.title}</h2>
-                  <p className="text-xs text-[#64748B] mt-1">
-                    {b.questionCount} questions · By @{b.createdByUsername}
-                  </p>
-                </div>
-
-                <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between">
-                  <button
-                    type="button"
-                    onClick={() => openBankReview(b.id)}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[#3B82F6] hover:underline"
-                  >
-                    <Eye className="w-4 h-4" /> Review Questions &amp; History
-                  </button>
-                  {b.status === 'SUBMITTED_TO_ADMIN' && (
-                    <button
-                      type="button"
-                      onClick={() => handleBankDecision(b.id, 'approve')}
-                      className="inline-flex items-center gap-1 bg-emerald-600 text-white text-xs font-bold px-3.5 py-1.5 rounded-full"
-                    >
-                      <Check className="w-3.5 h-3.5" /> Approve
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {createModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4 overflow-y-auto">
-          <form onSubmit={handleCreateTest} className="bg-white rounded-3xl p-6 w-full max-w-lg space-y-4 my-8">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display font-bold text-lg">Create Examination</h2>
-              <button type="button" onClick={() => setCreateModal(false)}>
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            {error && <div className="bg-red-50 text-red-700 text-xs p-3 rounded-xl">{error}</div>}
-            <select
-              required
-              value={newTest.eventId}
-              onChange={(e) => setNewTest({ ...newTest, eventId: e.target.value, questionBankId: '' })}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-            >
-              <option value="">Select Event</option>
-              {events.map((ev) => (
-                <option key={ev.id} value={ev.id}>{ev.title}</option>
-              ))}
-            </select>
-            <select
-              required
-              value={newTest.questionBankId}
-              onChange={(e) => setNewTest({ ...newTest, questionBankId: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-            >
-              <option value="">Select APPROVED Question Bank</option>
-              {approvedBanksForEvent.map((b) => (
-                <option key={b.id} value={b.id}>{b.title} ({b.questionCount} Qs)</option>
-              ))}
-            </select>
-            <input
-              required
-              placeholder="Examination Title"
-              value={newTest.title}
-              onChange={(e) => setNewTest({ ...newTest, title: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-            />
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <select
-                value={newTest.testMode}
-                onChange={(e) => setNewTest({ ...newTest, testMode: e.target.value, proctoringEnabled: e.target.value === 'LIVE' })}
-                className="px-3 py-2 rounded-xl border border-slate-200 text-sm"
-              >
-                <option value="LIVE">LIVE</option>
-                <option value="PRACTICE">PRACTICE</option>
-              </select>
-              <input type="number" min={1} value={newTest.durationMinutes} onChange={(e) => setNewTest({ ...newTest, durationMinutes: e.target.value })} placeholder="Mins" className="px-3 py-2 rounded-xl border border-slate-200 text-sm" />
-              <input type="number" min={0} value={newTest.passingMarks} onChange={(e) => setNewTest({ ...newTest, passingMarks: e.target.value })} placeholder="Pass Marks" className="px-3 py-2 rounded-xl border border-slate-200 text-sm" />
-              <input type="number" min={1} value={newTest.maxViolations} onChange={(e) => setNewTest({ ...newTest, maxViolations: e.target.value })} placeholder="Max Viol." className="px-3 py-2 rounded-xl border border-slate-200 text-sm" />
-            </div>
-            <div className="grid sm:grid-cols-2 gap-3">
-              <input type="date" value={newTest.examDate} onChange={(e) => setNewTest({ ...newTest, examDate: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-sm" />
-              <input type="datetime-local" value={newTest.scheduledStartAt} onChange={(e) => setNewTest({ ...newTest, scheduledStartAt: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 text-sm" />
-            </div>
-            <label className="flex items-center gap-2 text-xs font-semibold text-[#1E293B]">
-              <input
-                type="checkbox"
-                checked={newTest.proctoringEnabled}
-                onChange={(e) => setNewTest({ ...newTest, proctoringEnabled: e.target.checked })}
-              />
-              Enable Proctoring (tab switch / fullscreen monitoring)
-            </label>
-            <button type="submit" className="w-full bg-[#1E293B] text-white font-semibold py-3 rounded-full">
-              Create Examination
-            </button>
-          </form>
-        </div>
-      )}
-
-      {scheduleModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <form onSubmit={handleScheduleSave} className="bg-white rounded-3xl p-6 w-full max-w-md space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display font-bold text-lg">Schedule — {scheduleModal.title}</h2>
-              <button type="button" onClick={() => setScheduleModal(null)}><X className="w-5 h-5" /></button>
-            </div>
-            <div>
-              <label className="block text-xs font-bold uppercase text-[#64748B] mb-1">Exam Date</label>
-              <input
-                type="date"
-                required
-                value={scheduleModal.examDate}
-                onChange={(e) => setScheduleModal({ ...scheduleModal, examDate: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold uppercase text-[#64748B] mb-1">Scheduled Start Time</label>
-              <input
-                type="datetime-local"
-                required
-                value={scheduleModal.scheduledStartAt}
-                onChange={(e) => setScheduleModal({ ...scheduleModal, scheduledStartAt: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold uppercase text-[#64748B] mb-1">Duration (Minutes)</label>
-              <input
-                type="number"
-                min={1}
-                required
-                value={scheduleModal.durationMinutes}
-                onChange={(e) => setScheduleModal({ ...scheduleModal, durationMinutes: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-              />
-            </div>
-            <button type="submit" className="w-full bg-[#1E293B] text-white font-semibold py-3 rounded-full">
-              Save Schedule
-            </button>
-          </form>
-        </div>
-      )}
-
-      {selectedBank && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl p-6 w-full max-w-2xl space-y-4 my-8 max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-xs font-bold uppercase text-[#3B82F6]">{selectedBank.bank.eventTitle}</div>
-                <h2 className="font-display font-bold text-xl">{selectedBank.bank.title} ({selectedBank.bank.status})</h2>
-              </div>
-              <button type="button" onClick={() => setSelectedBank(null)}><X className="w-5 h-5" /></button>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => handleBankDecision(selectedBank.bank.id, 'approve')} className="inline-flex items-center gap-1 bg-emerald-600 text-white text-xs font-bold px-4 py-2 rounded-full">
-                <Check className="w-3.5 h-3.5" /> Approve Bank
-              </button>
-              <button type="button" onClick={() => handleBankDecision(selectedBank.bank.id, 'request-changes')} className="bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold px-4 py-2 rounded-full">
-                Request Changes
-              </button>
-              <button type="button" onClick={() => handleBankDecision(selectedBank.bank.id, 'reject')} className="inline-flex items-center gap-1 bg-red-50 text-red-700 border border-red-200 text-xs font-bold px-4 py-2 rounded-full">
-                <XCircle className="w-3.5 h-3.5" /> Reject
-              </button>
-            </div>
-            <div className="space-y-2.5">
-              {selectedBank.questions.map((q, idx) => (
-                <div key={q.id} className="p-3.5 rounded-2xl bg-slate-50 text-xs space-y-1">
-                  <div className="font-bold text-[#1E293B]">{idx + 1}. {q.questionText} ({q.marks}m)</div>
-                  <div className="text-[#64748B]">
-                    {q.options.map((o) => `${o.key}: ${o.text}`).join(' | ')} · <b>Ans: {q.correctOption}</b>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {monitorTestId && monitorData && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-6 w-full max-w-3xl space-y-4 max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="font-display font-bold text-xl">Live Monitor — {monitorData.test.title}</h2>
-                <p className="text-xs text-[#64748B]">Auto-refreshes every 5 seconds · Status: {monitorData.test.status}</p>
-              </div>
-              <button type="button" onClick={() => { setMonitorTestId(null); setMonitorData(null); }}><X className="w-5 h-5" /></button>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-center">
-              <div className="p-2.5 rounded-2xl bg-slate-100 text-xs font-bold">Eligible: {monitorData.totalEligible}</div>
-              <div className="p-2.5 rounded-2xl bg-indigo-50 text-indigo-800 text-xs font-bold">Joined: {monitorData.joinedCount}</div>
-              <div className="p-2.5 rounded-2xl bg-blue-50 text-blue-800 text-xs font-bold">Attending: {monitorData.inProgressCount}</div>
-              <div className="p-2.5 rounded-2xl bg-emerald-50 text-emerald-800 text-xs font-bold">Submitted: {monitorData.submittedCount}</div>
-              <div className="p-2.5 rounded-2xl bg-red-50 text-red-700 text-xs font-bold">Disqualified: {monitorData.disqualifiedCount}</div>
-              <div className="p-2.5 rounded-2xl bg-amber-50 text-amber-800 text-xs font-bold">Not Started: {monitorData.notStartedCount}</div>
-            </div>
-            <div className="text-xs font-bold text-[#1E293B]">
-              Remaining Exam Time: {Math.floor((monitorData.remainingSeconds || 0) / 60)}m {(monitorData.remainingSeconds || 0) % 60}s
-            </div>
-            <div className="space-y-2">
-              {monitorData.attempts.map((a) => (
-                <div key={a.attemptId} className="p-3 rounded-2xl bg-slate-50 flex items-center justify-between text-xs">
-                  <div>
-                    <div className="font-bold text-[#1E293B]">{a.studentName} ({a.registerNo})</div>
-                    <div className="text-[#64748B]">Violations: {a.violationCount}</div>
-                  </div>
-                  <div className="text-right">
-                    <div className="font-bold">{a.status}</div>
-                    {a.score !== null && <div>Score: {a.score}</div>}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {resultsData && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-6 w-full max-w-2xl space-y-4 max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display font-bold text-xl">Results — {resultsData.test.title}</h2>
-              <button type="button" onClick={() => setResultsData(null)}><X className="w-5 h-5" /></button>
-            </div>
-            <div className="space-y-2">
-              {resultsData.rows.map((r) => (
-                <div key={r.id} className="p-3 rounded-2xl bg-slate-50 flex items-center justify-between text-xs">
-                  <div>
-                    <div className="font-bold text-[#1E293B]">{r.studentName} ({r.registerNo})</div>
-                    <div className="text-[#64748B]">Correct: {r.correctCount} · Wrong: {r.wrongCount} · Violations: {r.violationCount}</div>
-                  </div>
-                  <div className="text-right">
-                    <div className="font-bold text-sm">{r.score} / {r.totalMarks}</div>
-                    <div className={r.passed ? 'text-emerald-700 font-bold' : 'text-red-600 font-bold'}>
-                      {r.attemptStatus === 'DISQUALIFIED' ? 'DISQUALIFIED' : r.passed ? 'PASSED' : 'FAILED'}
+            <div className="lg:col-span-7 space-y-4">
+              {bankDetails ? (
+                <SurfaceCard className="p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-display font-bold text-base text-[#1E2432] flex items-center gap-2">
+                        <BookOpen className="w-4 h-4" /> {bankDetails.bank.title}
+                        {!bankDetails.bank.locked && <RecordActions kind="bank" item={bankDetails.bank}
+                          url={'/api/admin/question-banks/'+bankDetails.bank.id}
+                          refresh={async()=>{setBankDetails(null);await loadAll();}}/>}
+                      </h3>
+                      <p className="text-[#525E72]">{bankDetails.bank.eventTitle} · {bankDetails.bank.status}</p>
+                    </div>
+                    <div className="flex gap-2">
+                      {bankDetails.bank.locked ? <TagChip>Locked for testing</TagChip> :
+                      <label className="px-3 py-1.5 rounded-full bg-white border border-[#DCE3EE] font-semibold cursor-pointer inline-flex items-center gap-1 hover:bg-[#F4F7FC]">
+                        <Upload className="w-3.5 h-3.5" /> Import CSV/XLSX
+                        <input type="file" accept=".csv,.xlsx" onChange={importQuestionsFile} className="hidden" />
+                      </label>}
+                      {bankDetails.bank.status === 'SUBMITTED_TO_ADMIN' && (
+                        <Button size="xs" variant="success" onClick={() => reviewBank(bankDetails.bank.id, 'approve')}>
+                          Approve Bank
+                        </Button>
+                      )}
                     </div>
                   </div>
-                </div>
+
+                  {!bankDetails.bank.locked && <form onSubmit={addQuestionToBank} className="p-4 rounded-[16px] bg-[#F4F7FC] border border-[#E2E8F0] space-y-2.5">
+                    <div className="flex gap-2">
+                      <Select value={qForm.questionType} onChange={(e) => setQForm({ ...qForm, questionType: e.target.value })} className="!w-auto text-xs">
+                        <option value="MCQ">MCQ</option>
+                        <option value="CODING">CODING</option>
+                      </Select>
+                      <Input type="number" min={1} value={qForm.marks} onChange={(e) => setQForm({ ...qForm, marks: e.target.value })} className="!w-24 text-xs" />
+                    </div>
+                    <Textarea required rows={2} value={qForm.questionText} onChange={(e) => setQForm({ ...qForm, questionText: e.target.value })} placeholder="Question prompt..." />
+                    {qForm.questionType === 'MCQ' ? (
+                      <div className="grid sm:grid-cols-2 gap-2">
+                        {['A', 'B', 'C', 'D'].map((o) => (
+                          <Input key={o} required value={qForm[`option${o}`]} onChange={(e) => setQForm({ ...qForm, [`option${o}`]: e.target.value })} placeholder={`Option ${o}`} className="text-xs" />
+                        ))}
+                        <Select value={qForm.correctOption} onChange={(e) => setQForm({ ...qForm, correctOption: e.target.value })} className="text-xs">
+                          {['A', 'B', 'C', 'D'].map((o) => <option key={o} value={o}>Correct: {o}</option>)}
+                        </Select>
+                      </div>
+                    ) : (
+                      <Textarea rows={2} value={qForm.starterCode} onChange={(e) => setQForm({ ...qForm, starterCode: e.target.value })} placeholder="Starter code..." className="font-mono" />
+                    )}
+                    <Button type="submit">Add Question</Button>
+                  </form>}
+
+                  <div className="space-y-2 max-h-96 overflow-y-auto">
+                    {(bankDetails.questions || []).map((q, i) => (
+                      <BoardCard key={q.id} accent="obsidian">
+                        <div className="font-semibold text-[#1E2432]">
+                          Q{i + 1}. {q.questionText} ({q.questionType}, {q.marks}m)
+                          {!bankDetails.bank.locked && <RecordActions kind="question" item={q}
+                            url={'/api/admin/question-banks/'+bankDetails.bank.id+'/questions/'+q.id}
+                            refresh={async()=>{await loadBankDetails(bankDetails.bank.id);await loadAll();}}/>}
+                        </div>
+                      </BoardCard>
+                    ))}
+                  </div>
+                </SurfaceCard>
+              ) : (
+                <EmptyState title="Select a Bank" description="Click any question bank on the left to inspect or add items." />
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <Modal open={!!schedule} title={'Schedule ' + (schedule?.title || '')}
+        onClose={() => { if (!savingSchedule) setSchedule(null); }}>
+        <form onSubmit={updateSchedule} className="space-y-3">
+          <ToastBanner tone="error" message={error} onClose={() => setError('')} />
+          <label className="block text-sm">Earliest start (India Standard Time)
+            <Input type="datetime-local" required value={schedule?.start || ''}
+              onChange={e => setSchedule({ ...schedule, start: e.target.value })} />
+          </label>
+          <Button type="submit" disabled={savingSchedule}>Save schedule</Button>
+        </form>
+      </Modal>
+
+      <Modal open={showCreateTest} onClose={() => setShowCreateTest(false)} title="Create Online Test">
+        <form onSubmit={handleCreateTest} className="space-y-3">
+          <ToastBanner tone="error" message={error} onClose={() => setError('')} />
+          <Select required value={testForm.eventId} onChange={(e) => setTestForm({ ...testForm, eventId: e.target.value, questionBankId: '' })} className="text-xs">
+            <option value="">Select Event *</option>
+            {events.filter(ev => !ev.completedAt).map((ev) => <option key={ev.id} value={ev.id}>{ev.title}</option>)}
+          </Select>
+          <Select required value={testForm.questionBankId} onChange={(e) => setTestForm({ ...testForm, questionBankId: e.target.value })} className="text-xs">
+            <option value="">Select Approved Question Bank *</option>
+            {approvedBanks.map((b) => <option key={b.id} value={b.id}>{b.title} ({b.questionCount} Qs)</option>)}
+          </Select>
+          <label>Seat limit (blank for unlimited)<Input type="number" min={1} value={testForm.capacity || ''} onChange={e => setTestForm({...testForm,capacity:e.target.value})}/></label>
+          <ToastBanner tone="error" message={error}/>
+          <Input required value={testForm.title} onChange={(e) => setTestForm({ ...testForm, title: e.target.value })} placeholder="Test Title *" className="text-xs" />
+          <div className="grid grid-cols-3 gap-2">
+            <Select value={testForm.testMode} onChange={(e) => setTestForm({ ...testForm, testMode: e.target.value })} className="text-xs">
+              <option value="LIVE">LIVE</option>
+              <option value="PRACTICE">PRACTICE</option>
+            </Select>
+            <Input type="number" min={1} value={testForm.durationMinutes} onChange={(e) => setTestForm({ ...testForm, durationMinutes: e.target.value })} placeholder="Minutes" className="text-xs" />
+            <label>Passing marks
+              <Input placeholder="Default 50% (rounded down, min 1)" type="number" min={0} value={testForm.passingMarks} onChange={(e) => setTestForm({ ...testForm, passingMarks: e.target.value })} />
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <Input type="date" value={testForm.examDate} onChange={(e) => setTestForm({ ...testForm, examDate: e.target.value })} className="text-xs" />
+            <Input type="time" disabled={!testForm.examDate} required={!!testForm.examDate} value={testForm.scheduledStartTime} onChange={(e) => setTestForm({ ...testForm, scheduledStartTime: e.target.value })} className="text-xs" />
+          </div>
+          <p className="text-xs">Leave the date blank for an unscheduled test. Scheduled tests require an administrator to start them at or after the chosen time (IST).</p>
+          <p className="text-xs">All tests require full screen. Two warnings, then disqualification on the third violation.</p>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="secondary" onClick={() => setShowCreateTest(false)}>Cancel</Button>
+            <Button disabled={working} type="submit">Create Test</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(monitorData)}
+        onClose={() => { openMonitor(null); setMonitorData(null); }}
+        title={`Live Monitor · ${monitorData?.test?.title || ''}`}
+        maxWidth="max-w-3xl"
+      >
+        {monitorData && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-center">
+              <BoardCard accent="obsidian"><strong>{monitorData.totalEligible}</strong><div>Eligible</div></BoardCard>
+              <BoardCard accent="info"><strong>{monitorData.inProgressCount}</strong><div>In Progress</div></BoardCard>
+              <BoardCard accent="success"><strong>{monitorData.submittedCount}</strong><div>Submitted</div></BoardCard>
+              <BoardCard accent="danger"><strong>{monitorData.disqualifiedCount}</strong><div>Disqualified</div></BoardCard>
+              <BoardCard accent="warning"><strong>{monitorData.notStartedCount}</strong><div>Not Started</div></BoardCard>
+            </div>
+            <div className="space-y-2">
+              <Input aria-label="Filter attempts" value={monitorSearch} onChange={e => setMonitorSearch(e.target.value)} placeholder="Name, register number or review status"/>
+              {!monitorData.attempts?.length && <p>No attempts yet.</p>}
+              {(monitorData.attempts || []).filter(a => [a.studentName,a.registerNo,a.status,a.reviewStatus].join(' ').toLowerCase().includes(monitorSearch.toLowerCase())).map((a) => (
+                <BoardCard key={a.attemptId} accent={a.status === 'DISQUALIFIED' ? 'danger' : 'info'}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-bold text-[#1E2432]">{a.studentName}</span>{' '}
+                      <span className="font-mono text-[#525E72]">({a.registerNo})</span>
+                      <div className="text-[11px] text-[#525E72] mt-0.5">
+                        Violations: <strong className={a.violationCount >= a.maxViolations ? 'text-[#991B1B]' : ''}>{a.violationCount}/{a.maxViolations}</strong>
+                        {a.score != null ? ` · Score: ${a.score}` : ''}
+                      </div>
+                    </div>
+                    <StatusBadge status={a.reviewStatus || a.status} />
+                    <Review attempt={a} source={monitorData.test} tests={tests}/>
+                  </div>
+                </BoardCard>
               ))}
             </div>
           </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(resultsData)}
+        onClose={() => setResultsData(null)}
+        title={`Test Results (${resultsData?.length || 0})`}
+        maxWidth="max-w-2xl"
+      >
+        <div className="space-y-2.5">
+          <PrintReport title={resultsData?.[0]?.testTitle || 'Exam results'} sections={[{
+            title: 'Attempts', columns: ['Student', 'Register number', 'Status', 'Violations', 'Score'],
+            rows: (resultsData || []).map(r => [r.studentName, r.registerNo, r.attemptStatus, r.violationCount,
+              r.pendingReview ? 'Pending' : r.score + '/' + r.totalMarks])
+          }]} />
+          <ToastBanner tone="error" message={gradeError} onClose={() => setGradeError('')} />
+          {(resultsData || []).map((r) => (
+            <BoardCard key={r.id} accent={r.attemptStatus === 'DISQUALIFIED' ? 'danger' : 'success'}>
+              <div className="flex items-center justify-between text-xs">
+                <div>
+                  <span className="font-bold text-[#1E2432]">{r.studentName}</span> ({r.registerNo})
+                  <div className="text-[#525E72]">Violations: {r.violationCount} · Attempt: {r.attemptStatus}</div>
+                </div>
+                <div className="font-display font-bold text-sm text-[#1E2432]">{r.pendingReview ? 'Awaiting review' : r.score + '/' + r.totalMarks}</div>
+              </div>
+              {(r.pendingAnswers || []).map(answer => (
+                <div key={answer.questionId} className="mt-3 space-y-2 text-sm">
+                  <p>{answer.prompt}</p>
+                  <pre className="whitespace-pre-wrap break-words">{answer.response}</pre>
+                  <Button disabled={grading} onClick={() => grade(r, answer.questionId, true)}>Award {answer.marks} marks</Button>
+                  <Button disabled={grading} variant="secondary" onClick={() => grade(r, answer.questionId, false)}>Award zero</Button>
+                </div>
+              ))}
+            </BoardCard>
+          ))}
         </div>
-      )}
+      </Modal>
     </AdminLayout>
   );
+}
+
+function Review({attempt, source, tests}) {
+  const [action,setAction] = useState('');
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState('');
+  const [saved,setSaved] = useState(false);
+  const eligible = tests.filter(t => t.id !== source.id && t.eventId === source.eventId && t.testMode === 'LIVE'
+    && ['SCHEDULED','READY','LIVE','PAUSED'].includes(t.status));
+  async function decide(e) {
+    e.preventDefault();
+    if (busy || !confirm('Record this decision and notify the participant?')) return;
+    const form = new FormData(e.currentTarget);
+    setBusy(true);
+    setError('');
+    try {
+      await client.post('/api/admin/tests/attempts/'+attempt.attemptId+'/decision',{
+        decision:action, explanation:form.get('reason'), destinationId:Number(form.get('destination')) || null
+      });
+      setSaved(true);
+    } catch (err) { setError(formatApiError(err)); }
+    finally { setBusy(false); }
+  }
+  return <details className="w-full text-sm space-y-3">
+    <summary className="cursor-pointer font-semibold">Review attempt #{attempt.attemptId}</summary>
+    <p>{attempt.startedAt} · {attempt.status} · {attempt.reviewStatus}</p>
+    {attempt.reviewStatus && <p>Reason · Three recorded violations</p>}
+    {attempt.recentViolations.map((v,i) => <p key={i}>{v.at} · {v.type} · {v.details}</p>)}
+    {attempt.answers?.map((a,i) => <p key={i} className="whitespace-pre-wrap break-words">{a.question} — {a.answer}</p>)}
+    {attempt.decisions?.map((d,i) => <p key={i}>{d.at} · Admin #{d.actorId} · {d.action} · {d.reason} · {d.destination} · Replacement #{d.replacement}</p>)}
+    {saved && <p role="status">Decision saved. Participant notified.</p>}
+    {['PENDING','CONFIRMED','SEAT_EXPIRED'].includes(attempt.reviewStatus) && <form onSubmit={decide} className="space-y-2">
+      <label>Decision<Select aria-label="Decision" required value={action} onChange={e => {setAction(e.target.value);setSaved(false);}}>
+        <option value="">Choose action</option>
+        {attempt.reviewStatus==='PENDING' && <option value="CONFIRM">Confirm disqualification</option>}
+        {['LIVE','PAUSED'].includes(source.status) && <option value="RESTORE">Restore eligibility in this session</option>}
+        <option value="REASSIGN">Reassign to another session</option>
+      </Select></label>
+      {action==='REASSIGN' && <label>Destination<Select name="destination" required>
+        <option value="">{eligible.length?'Choose another session':'No eligible session available'}</option>
+        {eligible.map(t => <option key={t.id} value={t.id}>{t.title} · {t.status} · Capacity {t.capacity || 'unlimited'}</option>)}
+      </Select></label>}
+      <label>Explanation<Input required name="reason" maxLength={1500}/></label>
+      <ToastBanner tone="error" message={error}/>
+      <Button type="submit" disabled={busy || saved}>Record decision</Button>
+    </form>}
+  </details>;
 }

@@ -1,540 +1,415 @@
-﻿import { useEffect, useState } from 'react';
-import {
-  Check, Download, Mail, Pencil, Trash2, X, Banknote, XCircle,
-  QrCode, Image as ImageIcon, MoreVertical, RefreshCw
-} from 'lucide-react';
-import { api, BACKEND_ORIGIN } from '../../api/client';
+import RecordActions from '../../components/common/RecordActions';
+import { useEffect, useRef, useState } from 'react';
+import { Award, Download, MessageSquare, RefreshCw, ShieldAlert, Upload, UserCheck, UserPlus, Users } from 'lucide-react';
+import { RosterReport } from '../../components/common/PrintReport';
 import AdminLayout from '../../components/admin/AdminLayout';
-
-const STATUS_TABS = [
-  { label: 'All', value: '' },
-  { label: 'Paid', value: 'PAID' },
-  { label: 'Free', value: 'FREE' },
-  { label: 'Pending', value: 'PENDING' },
-  { label: 'Rejected', value: 'REJECTED' }
-];
+import MessageThreadModal from '../../components/common/MessageThreadModal';
+import client, { formatApiError } from '../../api/client';
+import { DEPARTMENTS, YEARS } from '../../data/eventConfig';
+import {
+  BoardCard,
+  Button,
+  CheckboxField,
+  EmptyState,
+  Input,
+  LoadingState,
+  Modal,
+  Select,
+  StatusBadge,
+  SurfaceCard,
+  TagChip,
+  Textarea,
+  ToastBanner,
+  WellColumn,
+} from '../../components/ui';
 
 export default function AdminParticipantsPage() {
-  const [rows, setRows] = useState([]);
+  const [dryRun, setDryRun] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [page,setPage] = useState(0);
+  const [regs, setRegs] = useState([]);
   const [events, setEvents] = useState([]);
-  const [query, setQuery] = useState('');
-  const [eventId, setEventId] = useState('');
-  const [source, setSource] = useState('');
-  const [status, setStatus] = useState('');
-  const [editing, setEditing] = useState(null);
+  const [filters, setFilters] = useState({ query: '', eventId: '', status: '', source: '' });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [toast, setToast] = useState('');
-  const [qrModal, setQrModal] = useState(false);
-  const [currentQr, setCurrentQr] = useState('');
-  const [upiId, setUpiId] = useState('balabharathi617@okhdfcbank');
-  const [upiName, setUpiName] = useState('BOOTFETE MCA BHC');
-  const [qrFile, setQrFile] = useState(null);
-  const [screenshotModal, setScreenshotModal] = useState('');
-  const [openMenuId, setOpenMenuId] = useState(null);
 
-  const loadData = async () => {
-    const params = {};
-    if (query) params.query = query;
-    if (eventId) params.eventId = eventId;
-    if (source) params.source = source;
-    if (status) params.status = status;
+  const [overrideTarget, setOverrideTarget] = useState(null);
+  const [overrideStatus, setOverrideStatus] = useState('CONFIRMED');
+  const [overrideReason, setOverrideReason] = useState('');
+  const [msgTarget, setMsgTarget] = useState(null);
+  const [showEnroll, setShowEnroll] = useState(false);
 
-    const [regRes, evRes, qrRes] = await Promise.all([
-      api.get('/admin/registrations', { params }),
-      api.get('/admin/events'),
-      api.get('/admin/payment-qr')
-    ]);
-    setRows(regRes.data);
-    setEvents(evRes.data);
-    setCurrentQr(qrRes.data.qrImageUrl || '');
-    if (qrRes.data.upiId) setUpiId(qrRes.data.upiId);
-    if (qrRes.data.upiName) setUpiName(qrRes.data.upiName);
+  const requestId = useRef(0);
+  const applied = useRef({});
+  const emptyEnrollment = {
+    name: '',
+    registerNo: '',
+    college: 'Bishop Heber College',
+    department: 'MCA',
+    year: 'I MCA',
+    email: '',
+    phone: '',
+    eventId: '',
+    overrideRules: false,
+    overrideReason: '',
+  };
+  const [enroll, setEnroll] = useState(emptyEnrollment);
+
+  const loadAll = async (apply = false, target = apply ? 0 : page) => {
+    const id = ++requestId.current;
+    setLoading(true);
+    setError('');
+    try {
+      /** @type {Partial<typeof filters>} */
+      const params = apply ? {} : applied.current;
+      if (apply) {
+        if (filters.query.trim()) params.query = filters.query.trim();
+        if (filters.eventId) params.eventId = filters.eventId;
+        if (filters.status) params.status = filters.status;
+        if (filters.source) params.source = filters.source;
+      }
+      const [rRes, eRes] = await Promise.all([
+        client.get('/api/admin/registrations', { params:{...params,page:target,size:50} }),
+        client.get('/api/admin/events'),
+      ]);
+      if (id !== requestId.current) return;
+      setPage(target);
+      applied.current = params;
+      setRegs(Array.isArray(rRes.data) ? rRes.data : []);
+      setEvents(Array.isArray(eRes.data) ? eRes.data : []);
+    } catch (err) {
+      if (id === requestId.current) setError(formatApiError(err, 'Failed to load registrations'));
+    } finally {
+      if (id === requestId.current) setLoading(false);
+    }
   };
 
   useEffect(() => {
-    loadData();
-  }, [eventId, source, status]);
+    loadAll(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.eventId, filters.status, filters.source]);
 
-  const handleSearch = (e) => {
-    e.preventDefault();
-    loadData();
+  const flash = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 5000);
   };
 
-  const handleDelete = async (id) => {
-    setOpenMenuId(null);
-    if (!window.confirm('Delete this registration?')) return;
-    await api.delete(`/admin/registrations/${id}`);
-    loadData();
-  };
-
-  const handleResendEmail = async (id) => {
-    setOpenMenuId(null);
-    const { data } = await api.post(`/admin/registrations/${id}/resend-email`);
-    setToast(data.message);
-    setTimeout(() => setToast(''), 3000);
-  };
-
-  const handleApprove = async (id) => {
-    setOpenMenuId(null);
-    await api.patch(`/admin/registrations/${id}/approve`);
-    setToast('Payment approved and confirmation email queued.');
-    setTimeout(() => setToast(''), 3000);
-    loadData();
-  };
-
-  const handleReject = async (id) => {
-    setOpenMenuId(null);
-    const reason = window.prompt('Rejection reason (optional):', 'Invalid or unmatched UTR');
-    if (reason === null) return;
-    await api.patch(`/admin/registrations/${id}/reject`, { reason });
-    loadData();
-  };
-
-  const handleMarkCash = async (id) => {
-    setOpenMenuId(null);
-    if (!window.confirm('Mark this registration as paid by CASH?')) return;
-    await api.patch(`/admin/registrations/${id}/mark-cash`);
-    setToast('Marked as CASH paid and confirmation email queued.');
-    setTimeout(() => setToast(''), 3000);
-    loadData();
-  };
-
-  const handleSaveEdit = async (e) => {
-    e.preventDefault();
-    await api.put(`/admin/registrations/${editing.id}`, {
-      name: editing.name,
-      college: editing.college || '',
-      department: editing.department,
-      year: editing.year,
-      email: editing.email,
-      phone: editing.phone
-    });
-    setEditing(null);
-    loadData();
-  };
-
-  const handleUploadQr = async (e) => {
-    e.preventDefault();
-    if (!qrFile) return;
-    const formData = new FormData();
-    formData.append('file', qrFile);
-    const { data } = await api.post('/admin/payment-qr', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' }
-    });
-    setCurrentQr(data.qrImageUrl);
-    setQrFile(null);
-    setQrModal(false);
-    setToast('UPI QR code uploaded successfully.');
-    setTimeout(() => setToast(''), 3000);
-  };
-
-  const handleSaveUpiSettings = async () => {
+  const handleOverride = async () => {
+    if (!overrideTarget || !overrideReason.trim()) return;
     try {
-      const { data } = await api.put('/admin/payment-settings', { upiId, upiName });
-      setUpiId(data.upiId || upiId);
-      setUpiName(data.upiName || upiName);
-      setToast(`UPI ID updated to ${data.upiId || upiId}.`);
-      setTimeout(() => setToast(''), 3000);
+      await client.patch(`/api/admin/registrations/${overrideTarget.id}/override`, {
+        targetStatus: overrideStatus,
+        reason: overrideReason.trim(),
+      });
+      setOverrideTarget(null);
+      setOverrideReason('');
+      flash('Admin status override applied and audit-logged.');
+      await loadAll();
     } catch (err) {
-      setToast(err.response?.data?.error || 'Failed to save UPI ID.');
-      setTimeout(() => setToast(''), 3000);
+      setError(formatApiError(err, 'Override failed'));
     }
   };
 
-  const handleRemoveQr = async () => {
+  const toggleQualify = async (r) => {
     try {
-      await api.delete('/admin/payment-qr');
-      setCurrentQr('');
-      setQrFile(null);
-      setToast(`Custom QR removed. Using auto-generated QR for ${upiId}.`);
-      setTimeout(() => setToast(''), 3000);
+      await client.patch(`/api/admin/registrations/${r.id}/qualify`, { qualified: !r.qualified });
+      await loadAll();
     } catch (err) {
-      setToast(err.response?.data?.error || 'Failed to remove QR code.');
-      setTimeout(() => setToast(''), 3000);
+      setError(formatApiError(err, 'Failed to update finalist flag'));
     }
   };
 
-  const handleSyncGoogleSheet = async () => {
+  const toggleCheckIn = async (r) => {
     try {
-      const { data } = await api.post('/admin/sync-google-sheet');
-      setToast(`Synced Google Sheet: ${data.imported} imported, ${data.skipped} skipped.`);
-      setTimeout(() => setToast(''), 4000);
-      loadData();
+      await client.patch(`/api/admin/registrations/${r.id}/check-in`, { checkedIn: !r.checkedIn });
+      await loadAll();
     } catch (err) {
-      setToast(err.response?.data?.error || 'Failed to sync Google Sheet.');
-      setTimeout(() => setToast(''), 4000);
+      setError(formatApiError(err, 'Failed to update check-in'));
     }
   };
 
-  const handleExportExcel = async () => {
-    const params = {};
-    if (query) params.query = query;
-    if (eventId) params.eventId = eventId;
-    if (source) params.source = source;
-    if (status) params.status = status;
-
-    const res = await api.get('/admin/registrations/export', {
-      params,
-      responseType: 'blob'
-    });
-    const url = window.URL.createObjectURL(new Blob([res.data]));
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', 'bootfeet-registrations.xlsx');
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+  const importRegistrations = async (file) => {
+    if (importing) return;
+    setImporting(true);
+    setError('');
+    setToast('');
+    const data = file ? new FormData() : null;
+    if (file) data.append('file', file);
+    try {
+      const endpoint = file ? '/api/admin/import/csv' : '/api/admin/import/google-sheet';
+      const { data: result } = await client.post(endpoint, data, { params: { dryRun } });
+      if (result.dryRun) {
+        flash(result.wouldImportCount + ' would be imported, ' + result.conflictCount + ' conflicts. Nothing saved.');
+      } else {
+        flash(result.importedCount + ' imported, ' + result.conflictCount + ' conflicts.');
+        await loadAll();
+      }
+    } catch (err) {
+      setError(formatApiError(err, 'Import failed'));
+    } finally {
+      setImporting(false);
+    }
   };
 
-  const statusDot = (st) => {
-    if (st === 'PAID' || st === 'FREE') return 'text-emerald-700';
-    if (st === 'PENDING') return 'text-amber-700';
-    return 'text-red-700';
+  const exportExcel = async () => {
+    try {
+      const res = await client.get('/api/admin/registrations/export', { params: applied.current, responseType: 'blob' });
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'bootfete-registrations.xlsx';
+      a.click();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(formatApiError(err, 'Export failed'));
+    }
+  };
+
+  const handleEnroll = async (e) => {
+    e.preventDefault();
+    setError('');
+    try {
+      await client.post('/api/admin/registrations', {
+        ...enroll,
+        eventIds: [Number(enroll.eventId)],
+      });
+      setShowEnroll(false);
+      setEnroll(emptyEnrollment);
+      flash('Registration enrolled cleanly.');
+      await loadAll();
+    } catch (err) {
+      setError(formatApiError(err, 'Enrollment rejected'));
+    }
   };
 
   return (
-    <AdminLayout searchValue={query} onSearchChange={setQuery} onSearchSubmit={handleSearch}>
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-        <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-[#1E293B]">Participants</h1>
-        <div className="flex flex-wrap gap-3">
-          <button
-            onClick={handleSyncGoogleSheet}
-            className="inline-flex items-center gap-2 bg-white/90 border border-white text-[#1E293B] text-xs sm:text-sm font-semibold px-4 py-2.5 rounded-full hover:bg-white transition-colors shadow-sm"
-          >
-            <RefreshCw className="w-4 h-4" />
-            Sync Google Form
-          </button>
-          <button
-            onClick={() => setQrModal(true)}
-            className="inline-flex items-center gap-2 bg-white/90 border border-white text-[#1E293B] text-xs sm:text-sm font-semibold px-4 py-2.5 rounded-full hover:bg-white transition-colors shadow-sm"
-          >
-            <QrCode className="w-4 h-4" />
-            Upload UPI QR
-          </button>
-          <button
-            onClick={handleExportExcel}
-            className="inline-flex items-center gap-2 bg-[#1E293B] text-white text-xs sm:text-sm font-semibold px-5 py-2.5 rounded-full hover:bg-slate-800 shadow-sm"
-          >
-            <Download className="w-4 h-4" />
-            Export Excel (.xlsx)
-          </button>
-        </div>
-      </div>
-
-      {toast && (
-        <div className="mb-4 bg-[#DCE8F7] border border-white text-[#1E293B] px-4 py-3 rounded-2xl text-sm font-semibold">
-          {toast}
-        </div>
-      )}
-
-      {/* Underline Status Tabs + Filter Selects */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#1E293B]/10 pb-3 mb-6">
-        <div className="flex items-center gap-6 overflow-x-auto">
-          {STATUS_TABS.map((tab) => {
-            const active = status === tab.value;
-            return (
-              <button
-                key={tab.label}
-                type="button"
-                onClick={() => setStatus(tab.value)}
-                className={`pb-2 text-sm font-semibold whitespace-nowrap border-b-2 transition-colors ${
-                  active
-                    ? 'border-[#1E293B] text-[#1E293B]'
-                    : 'border-transparent text-[#64748B] hover:text-[#1E293B]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
+    <AdminLayout
+      searchQuery={filters.query}
+      onSearchChange={(val) => setFilters((f) => ({ ...f, query: val }))}
+      searchPlaceholder="Search name, roll no, email, code..."
+    >
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="font-display font-extrabold text-2xl text-[#1E2432]">
+              Registrations, Imports &amp; Overrides
+            </h1>
+            <p className="text-xs text-[#525E72]">
+              Import CSV / Google Forms, enroll participants with audit-logged overrides, mark finalists, and record check-ins.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <label className="inline-flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={dryRun} disabled={importing} onChange={(e) => setDryRun(e.target.checked)} />
+              Preview only
+            </label>
+            <label className="px-3.5 py-2 rounded-full bg-white border border-[#DCE3EE] text-xs font-semibold text-[#1E2432] cursor-pointer inline-flex items-center gap-1.5 hover:bg-[#F4F7FC]">
+              <Upload className="w-3.5 h-3.5" /> {dryRun ? 'Preview CSV' : 'Import CSV'}
+              <input type="file" accept=".csv" disabled={importing} onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) importRegistrations(file);
+              }} className="hidden" />
+            </label>
+            <Button variant="secondary" size="sm" disabled={importing} onClick={() => importRegistrations(null)}>
+              <RefreshCw className="w-3.5 h-3.5" /> {dryRun ? 'Preview Google Sheet' : 'Sync Google Sheet'}
+            </Button>
+            {!loading && <RosterReport registrations={regs} />}
+            <Button disabled={loading} variant="secondary" size="sm" onClick={exportExcel}>
+              <Download className="w-3.5 h-3.5" /> Excel
+            </Button>
+            <Button size="sm" onClick={() => setShowEnroll(true)}>
+              <UserPlus className="w-3.5 h-3.5" /> Enroll / Override
+            </Button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <select
-            value={eventId}
-            onChange={(e) => setEventId(e.target.value)}
-            className="px-3.5 py-2 rounded-full border border-white text-xs font-medium bg-white/90 text-[#1E293B] shadow-sm"
+        <ToastBanner tone="success" message={toast} onClose={() => setToast('')} />
+        <ToastBanner tone="error" message={error} onClose={() => setError('')} />
+
+        <SurfaceCard className="p-3.5 grid sm:grid-cols-4 gap-2.5">
+          <Select
+            value={filters.eventId}
+            onChange={(e) => setFilters({ ...filters, eventId: e.target.value })}
+            className="text-xs"
           >
             <option value="">All Events</option>
             {events.map((ev) => (
               <option key={ev.id} value={ev.id}>{ev.title}</option>
             ))}
-          </select>
-          <select
-            value={source}
-            onChange={(e) => setSource(e.target.value)}
-            className="px-3.5 py-2 rounded-full border border-white text-xs font-medium bg-white/90 text-[#1E293B] shadow-sm"
+          </Select>
+          <Select
+            value={filters.status}
+            onChange={(e) => setFilters({ ...filters, status: e.target.value })}
+            className="text-xs"
           >
-            <option value="">All Sources</option>
-            <option value="WEBSITE">Website</option>
-            <option value="GOOGLE_FORM">Google Form</option>
-          </select>
+            <option value="">All Statuses</option>
+            {['PENDING', 'CONFIRMED', 'REJECTED', 'CANCELLED'].map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </Select>
+          <Select
+            value={filters.source}
+            onChange={(e) => setFilters({ ...filters, source: e.target.value })}
+            className="text-xs"
+          >
+            <option value="">All Channels</option>
+            {['WEBSITE', 'GOOGLE_FORM', 'CSV_IMPORT', 'MANUAL', 'ADMIN_OVERRIDE'].map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </Select>
+          <Button onClick={() => loadAll(true)}>Apply Filters ({regs.length})</Button>
+        </SurfaceCard>
+
+        <div className="flex items-center gap-3 text-xs">
+          <Button size="sm" disabled={loading || page===0} onClick={()=>loadAll(false,page-1)}>Previous</Button>
+          Page {page+1} · Print includes this page. Excel includes all matches.
+          <Button size="sm" disabled={loading || regs.length<50} onClick={()=>loadAll(false,page+1)}>Next</Button>
         </div>
-      </div>
-
-      {/* Column Labels */}
-      <div className="hidden lg:grid grid-cols-12 gap-4 px-5 pb-2 text-xs font-bold uppercase tracking-wider text-[#64748B]">
-        <div className="col-span-2">ID</div>
-        <div className="col-span-3">Name</div>
-        <div className="col-span-2">Payment</div>
-        <div className="col-span-2">Events</div>
-        <div className="col-span-1">Status</div>
-        <div className="col-span-1">Total</div>
-        <div className="col-span-1 text-right">Action</div>
-      </div>
-
-      {/* Floating Frosted Row Cards */}
-      <div className="space-y-3">
-        {rows.map((r) => {
-          const initials = (r.name || 'S').split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
-          return (
-            <div
-              key={r.id}
-              className="relative bg-white/85 rounded-2xl px-5 py-4 border border-white shadow-sm hover:bg-white transition-all grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 items-center text-sm"
-            >
-              <div className="lg:col-span-2">
-                <div className="font-bold text-[#1E293B]">{r.registrationCode}</div>
-                <div className="text-xs text-[#64748B]">{r.registerNo}</div>
-              </div>
-
-              <div className="lg:col-span-3 flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-full bg-[#DCE8F7] text-[#1E293B] font-bold text-xs flex items-center justify-center shrink-0">
-                  {initials}
-                </div>
-                <div className="min-w-0">
-                  <div className="font-semibold text-[#1E293B] truncate">{r.name}</div>
-                  <div className="text-xs text-[#64748B] truncate">
-                    {r.college || r.department} · {r.year}
-                  </div>
-                </div>
-              </div>
-
-              <div className="lg:col-span-2 text-xs">
-                <div className="font-semibold text-[#1E293B]">{r.paymentMode || r.source}</div>
-                {r.utrNumber && <div className="text-[#64748B]">UTR: {r.utrNumber}</div>}
-                {r.paymentScreenshotUrl && (
-                  <button
-                    type="button"
-                    onClick={() => setScreenshotModal(`${BACKEND_ORIGIN}${r.paymentScreenshotUrl}`)}
-                    className="mt-0.5 inline-flex items-center gap-1 font-bold text-[#1E293B] underline"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5" />
-                    Screenshot
-                  </button>
-                )}
-              </div>
-
-              <div className="lg:col-span-2 flex flex-wrap gap-1">
-                {r.eventTitles.map((t) => (
-                  <span key={t} className="bg-[#E6EEF6] px-2.5 py-0.5 rounded-full text-xs font-medium text-[#1E293B]">
-                    {t}
-                  </span>
-                ))}
-              </div>
-
-              <div className={`lg:col-span-1 text-xs font-bold ${statusDot(r.paymentStatus)}`}>
-                ● {r.paymentStatus}
-              </div>
-
-              <div className="lg:col-span-1 font-bold text-[#1E293B]">₹{r.totalAmount}</div>
-
-              <div className="lg:col-span-1 flex justify-end relative">
-                <button
-                  type="button"
-                  onClick={() => setOpenMenuId(openMenuId === r.id ? null : r.id)}
-                  className="p-2 rounded-xl hover:bg-[#E6EEF6] text-[#64748B] hover:text-[#1E293B]"
-                  aria-label="Row actions"
+        {loading ? (
+          <LoadingState message="Loading registrations..." />
+        ) : regs.length === 0 ? (
+          <EmptyState title="No registrations matched" description="Adjust filters or import a sheet." />
+        ) : (
+          <WellColumn icon={Users} title="Registrations" count={regs.length}>
+            <div className="space-y-3">
+              {regs.map((r) => (
+                <BoardCard
+                  key={r.id}
+                  accent={r.status === 'CONFIRMED' ? 'success' : r.status === 'REJECTED' ? 'danger' : 'info'}
                 >
-                  <MoreVertical className="w-4 h-4" />
-                </button>
+                  <div className="text-xs space-y-2.5">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-display font-bold text-sm text-[#1E2432]">{r.studentName}</span>
+                          <span className="font-mono text-[#525E72]">{r.registerNo}</span>
+                          <TagChip tone="obsidian">{r.eventTitle} · ₹{r.price ?? 150}</TagChip>
+                          <TagChip>{r.registrationCode}</TagChip>
+                          {r.checkedIn && <TagChip tone="success">Checked In</TagChip>}
+                        </div>
+                        <div className="text-[#525E72] mt-0.5">
+                          {r.email} · {r.department} · #{r.source}
+                          {r.teamName ? ` · Team: ${r.teamName} (${r.teamMembers?.length || 1})` : ''}
+                          {r.portalUsername ? ` · Login: ${r.portalUsername}` : ''}
+                        </div>
+                      </div>
+                      <StatusBadge status={r.status} />
+                    </div>
 
-                {openMenuId === r.id && (
-                  <div className="absolute right-0 top-10 z-40 w-48 bg-white rounded-2xl shadow-soft border border-slate-100 py-1.5 text-xs font-semibold">
-                    {(r.paymentStatus === 'PENDING' || r.paymentStatus === 'REJECTED') && (
-                      <>
-                        <button
-                          onClick={() => handleApprove(r.id)}
-                          className="w-full px-4 py-2 text-left flex items-center gap-2 text-emerald-700 hover:bg-emerald-50"
-                        >
-                          <Check className="w-3.5 h-3.5" /> Approve Payment
-                        </button>
-                        <button
-                          onClick={() => handleMarkCash(r.id)}
-                          className="w-full px-4 py-2 text-left flex items-center gap-2 text-amber-700 hover:bg-amber-50"
-                        >
-                          <Banknote className="w-3.5 h-3.5" /> Mark Cash Paid
-                        </button>
-                        <button
-                          onClick={() => handleReject(r.id)}
-                          className="w-full px-4 py-2 text-left flex items-center gap-2 text-red-600 hover:bg-red-50"
-                        >
-                          <XCircle className="w-3.5 h-3.5" /> Reject Payment
-                        </button>
-                      </>
+                    {r.overrideReason && (
+                      <div className="px-3 py-1.5 rounded-[12px] bg-[#FEF5E6] border border-[#FDE68A] text-[#92400E]">
+                        Admin Override ({r.overrideByUsername}): {r.overrideReason}
+                      </div>
                     )}
-                    <button
-                      onClick={() => handleResendEmail(r.id)}
-                      className="w-full px-4 py-2 text-left flex items-center gap-2 text-[#1E293B] hover:bg-slate-50"
-                    >
-                      <Mail className="w-3.5 h-3.5" /> Resend Email
-                    </button>
-                    <button
-                      onClick={() => { setOpenMenuId(null); setEditing({ ...r }); }}
-                      className="w-full px-4 py-2 text-left flex items-center gap-2 text-[#1E293B] hover:bg-slate-50"
-                    >
-                      <Pencil className="w-3.5 h-3.5" /> Edit Participant
-                    </button>
-                    <button
-                      onClick={() => handleDelete(r.id)}
-                      className="w-full px-4 py-2 text-left flex items-center gap-2 text-red-600 hover:bg-red-50"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" /> Delete
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-        })}
 
-        {rows.length === 0 && (
-          <div className="bg-white/80 rounded-2xl p-10 text-center text-sm text-[#64748B] border border-white">
-            No participants found.
-          </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="xs"
+                        variant="subtle"
+                        onClick={() => {
+                          setOverrideReason('');
+                          setOverrideTarget(r);
+                          setOverrideStatus('CONFIRMED');
+                        }}
+                      >
+                        <ShieldAlert className="w-3.5 h-3.5" /> Override Status
+                      </Button>
+                      <RecordActions kind="entry" item={r} url={'/api/auth/records/entries/'+r.id} refresh={loadAll}/>
+                      {r.status === 'PENDING' && <Button size="sm" onClick={async () => {
+                        try { await client.patch('/api/admin/registrations/'+r.id+'/confirm'); await loadAll(); }
+                        catch (err) { setError(formatApiError(err)); }
+                      }}>Confirm &amp; email</Button>}
+                      {r.status === 'CONFIRMED' && (
+                        <>
+                          <Button size="xs" variant={r.checkedIn ? 'success' : 'secondary'} onClick={() => toggleCheckIn(r)}>
+                            <UserCheck className="w-3.5 h-3.5" /> {r.checkedIn ? 'Checked In ✓' : 'Check In'}
+                          </Button>
+                          <Button size="xs" variant={r.qualified ? 'primary' : 'secondary'} onClick={() => toggleQualify(r)}>
+                            <Award className="w-3.5 h-3.5" /> {r.qualified ? 'Finalist Qualified ✓' : 'Mark Finalist'}
+                          </Button>
+                        </>
+                      )}
+                      <Button size="xs" variant="secondary" onClick={() => setMsgTarget(r)}>
+                        <MessageSquare className="w-3.5 h-3.5" /> Messages
+                      </Button>
+                    </div>
+                  </div>
+                </BoardCard>
+              ))}
+            </div>
+          </WellColumn>
         )}
       </div>
 
-      {/* Edit Modal */}
-      {editing && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <form onSubmit={handleSaveEdit} className="bg-white rounded-3xl p-6 w-full max-w-md space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display font-bold text-lg">Edit Participant</h2>
-              <button type="button" onClick={() => setEditing(null)}>
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            {['name', 'college', 'department', 'year', 'email', 'phone'].map((field) => (
-              <div key={field}>
-                <label className="block text-xs font-bold uppercase text-[#777777] mb-1">{field}</label>
-                <input
-                  required={field !== 'college'}
-                  value={editing[field] || ''}
-                  onChange={(e) => setEditing({ ...editing, [field]: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-black/15 text-sm"
-                />
-              </div>
+      <Modal
+        open={Boolean(overrideTarget)}
+        onClose={() => setOverrideTarget(null)}
+        title={`Admin Override · ${overrideTarget?.studentName || ''}`}
+        subtitle={overrideTarget?.eventTitle}
+      >
+        <div className="space-y-4">
+          <Select value={overrideStatus} onChange={(e) => setOverrideStatus(e.target.value)} className="text-xs">
+            {['CONFIRMED', 'PENDING', 'REJECTED', 'CANCELLED'].map((s) => (
+              <option key={s} value={s}>{s}</option>
             ))}
-            <button type="submit" className="w-full bg-[#111111] text-white font-semibold py-3 rounded-full">
-              Save Changes
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* Upload UPI QR Modal */}
-      {qrModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <form onSubmit={handleUploadQr} className="bg-white rounded-3xl p-6 w-full max-w-md space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display font-bold text-lg">UPI Payment &amp; QR Code</h2>
-              <button type="button" onClick={() => setQrModal(false)}>
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="text-center">
-              <div className="text-xs text-[#777777] mb-2">
-                {currentQr ? 'Current Uploaded QR' : `Auto-Generated QR (${upiId})`}
-              </div>
-              <img
-                src={
-                  currentQr
-                    ? `${BACKEND_ORIGIN}${currentQr}?t=${Date.now()}`
-                    : `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(
-                        `upi://pay?pa=${upiId}&pn=${upiName}&cu=INR`
-                      )}`
-                }
-                alt="Active UPI QR"
-                className="w-40 h-40 mx-auto object-contain rounded-2xl border border-black/10 p-2"
-              />
-            </div>
-
-            <div className="space-y-2 border-t border-slate-100 pt-3">
-              <div className="text-xs font-bold uppercase text-[#64748B]">UPI ID Settings</div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  value={upiId}
-                  onChange={(e) => setUpiId(e.target.value)}
-                  placeholder="name@okhdfcbank"
-                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  value={upiName}
-                  onChange={(e) => setUpiName(e.target.value)}
-                  placeholder="Payee Name"
-                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={handleSaveUpiSettings}
-                className="w-full bg-[#3B82F6] text-white text-xs font-bold py-2.5 rounded-full hover:bg-blue-600 transition"
-              >
-                Save UPI ID
-              </button>
-            </div>
-
-            <div className="space-y-2 border-t border-slate-100 pt-3">
-              <div className="text-xs font-bold uppercase text-[#64748B]">Custom QR Image (Optional)</div>
-              <input
-                type="file"
-                required
-                accept="image/png,image/jpeg,image/webp"
-                onChange={(e) => setQrFile(e.target.files?.[0] || null)}
-                className="w-full text-sm"
-              />
-              <div className="flex gap-2">
-                <button type="submit" className="flex-1 bg-[#111111] text-white font-semibold py-2.5 rounded-full text-sm">
-                  Save QR Code
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRemoveQr}
-                  className="inline-flex items-center justify-center gap-1.5 bg-red-600 text-white font-semibold px-4 py-2.5 rounded-full text-sm hover:bg-red-700 transition"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  Remove QR
-                </button>
-              </div>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* View Payment Screenshot Modal */}
-      {screenshotModal && (
-        <div
-          onClick={() => setScreenshotModal('')}
-          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
-        >
-          <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-3xl p-4 max-w-lg w-full space-y-3">
-            <div className="flex items-center justify-between px-2">
-              <h2 className="font-display font-bold text-base">Student Payment Screenshot</h2>
-              <button type="button" onClick={() => setScreenshotModal('')}>
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <img
-              src={screenshotModal}
-              alt="Student Payment Screenshot"
-              className="w-full max-h-[70vh] object-contain rounded-2xl bg-neutral-50"
-            />
+          </Select>
+          <Textarea
+            rows={3}
+            required
+            value={overrideReason}
+            onChange={(e) => setOverrideReason(e.target.value)}
+            placeholder="Mandatory reason (saved to audit logs)..."
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setOverrideTarget(null)}>Cancel</Button>
+            <Button disabled={!overrideReason.trim()} onClick={handleOverride}>Apply Override</Button>
           </div>
         </div>
-      )}
+      </Modal>
+
+      <Modal open={showEnroll} onClose={() => setShowEnroll(false)} title="Admin Direct Enrollment">
+        <form onSubmit={handleEnroll} className="space-y-3">
+          <div className="grid sm:grid-cols-2 gap-2.5">
+            <Input required value={enroll.name} onChange={(e) => setEnroll({ ...enroll, name: e.target.value })} placeholder="Name *" className="text-xs" />
+            <Input required value={enroll.registerNo} onChange={(e) => setEnroll({ ...enroll, registerNo: e.target.value })} placeholder="Roll No *" className="text-xs font-mono uppercase" />
+            <Input required type="email" value={enroll.email} onChange={(e) => setEnroll({ ...enroll, email: e.target.value })} placeholder="Email *" className="text-xs" />
+            <Input required value={enroll.phone} onChange={(e) => setEnroll({ ...enroll, phone: e.target.value })} placeholder="Phone *" className="text-xs" />
+            <Select value={enroll.department} onChange={(e) => setEnroll({ ...enroll, department: e.target.value })} className="text-xs">
+              {DEPARTMENTS.map((d) => <option key={d} value={d}>{d}</option>)}
+            </Select>
+            <Select value={enroll.year} onChange={(e) => setEnroll({ ...enroll, year: e.target.value })} className="text-xs">
+              {YEARS.map((y) => <option key={y} value={y}>{y}</option>)}
+            </Select>
+          </div>
+          <Select required value={enroll.eventId} onChange={(e) => setEnroll({ ...enroll, eventId: e.target.value })} className="text-xs">
+            <option value="">Select Event *</option>
+            {events.map((ev) => <option key={ev.id} value={ev.id}>{ev.title}</option>)}
+          </Select>
+          <CheckboxField
+            id="enroll-ov-rules"
+            checked={enroll.overrideRules}
+            onChange={(e) => setEnroll({ ...enroll, overrideRules: e.target.checked })}
+            label="Allow enrollment when registration is closed (audited)"
+          />
+          {enroll.overrideRules && (
+            <Input required value={enroll.overrideReason} onChange={(e) => setEnroll({ ...enroll, overrideReason: e.target.value })} placeholder="Override justification *" className="text-xs" />
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setShowEnroll(false)}>Cancel</Button>
+            <Button type="submit">Enroll Participant</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <MessageThreadModal
+        open={Boolean(msgTarget)}
+        onClose={() => setMsgTarget(null)}
+        eventId={msgTarget?.eventId}
+        registration={msgTarget}
+        role="ADMIN"
+      />
     </AdminLayout>
   );
 }

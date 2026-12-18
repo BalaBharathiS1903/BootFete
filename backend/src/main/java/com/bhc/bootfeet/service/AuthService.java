@@ -1,12 +1,11 @@
 package com.bhc.bootfeet.service;
 
-import com.bhc.bootfeet.dto.ChangePasswordRequest;
+import java.time.LocalDateTime;
+import java.util.Optional;
 import com.bhc.bootfeet.dto.LoginRequest;
 import com.bhc.bootfeet.dto.LoginResponse;
 import com.bhc.bootfeet.entity.RoleName;
-import com.bhc.bootfeet.entity.Student;
 import com.bhc.bootfeet.entity.User;
-import com.bhc.bootfeet.repository.StudentRepository;
 import com.bhc.bootfeet.repository.UserRepository;
 import com.bhc.bootfeet.security.AuthenticatedUser;
 import com.bhc.bootfeet.security.JwtUtil;
@@ -16,73 +15,104 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.security.SecureRandom;
 import java.util.Map;
 
 @Service
 public class AuthService {
 
-    private static final String OTP_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
-    private static final SecureRandom RANDOM = new SecureRandom();
-
     private final UserRepository userRepository;
-    private final StudentRepository studentRepository;
     private final PasswordEncoder passwordEncoder;
+    @org.springframework.beans.factory.annotation.Autowired private com.bhc.bootfeet.repository.StudentRepository students;
+    @org.springframework.beans.factory.annotation.Autowired private com.bhc.bootfeet.repository.RoleRepository roles;
+    @org.springframework.beans.factory.annotation.Autowired private com.bhc.bootfeet.repository.StudentEventRepository links;
+    private final EmailService mail;
+    private final com.bhc.bootfeet.repository.EventRepository events;
+    private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+    @org.springframework.beans.factory.annotation.Value("${app.admin.email}")
+    private String adminEmail;
     private final JwtUtil jwtUtil;
-    private final EmailService emailService;
     private final AuditService auditService;
 
     public AuthService(
             UserRepository userRepository,
-            StudentRepository studentRepository,
             PasswordEncoder passwordEncoder,
+            EmailService mail, com.bhc.bootfeet.repository.EventRepository events,
             JwtUtil jwtUtil,
-            EmailService emailService,
             AuditService auditService) {
         this.userRepository = userRepository;
-        this.studentRepository = studentRepository;
         this.passwordEncoder = passwordEncoder;
+        this.mail = mail;
+        this.events = events;
         this.jwtUtil = jwtUtil;
-        this.emailService = emailService;
         this.auditService = auditService;
     }
 
+    private Optional<User> account(String input) {
+        String id = input.trim().toLowerCase(java.util.Locale.ROOT);
+        return (id.contains("@") ? userRepository.findLockedByEmail(id) : userRepository.findLockedByUsername(id))
+                .filter(User::isActive).filter(u -> u.getRole()!=null)
+                .filter(u -> u.getRole().getName()!=RoleName.ADMIN || adminEmail.trim().equalsIgnoreCase(u.getEmail()));
+    }
+
     @Transactional
+    public void requestCode(String identifier) {
+        String email = identifier.trim().toLowerCase(java.util.Locale.ROOT);
+        // Pending students can prove mailbox ownership before they have a public User ID.
+        if (email.contains("@")) students.findLockedByEmail(email).filter(st -> st.getUser()==null)
+                .filter(st -> links.countByStudentIdAndStatusIn(st.getId(),
+                        java.util.List.of(com.bhc.bootfeet.entity.RegistrationStatus.PENDING))>0)
+                .filter(st -> !userRepository.existsByEmailIgnoreCase(email)).ifPresent(st -> {
+                    User u = new User();
+                    u.setUsername("pending-" + java.util.UUID.randomUUID());
+                    u.setEmail(email);
+                    u.setFullName(st.getName());
+                    u.setPhone(st.getPhone());
+                    u.setDepartment(st.getDepartment());
+                    u.setRole(roles.findByName(RoleName.STUDENT).orElseThrow());
+                    st.setUser(userRepository.save(u));
+                });
+        account(identifier).ifPresent(u -> issue(u, null, null));
+    }
+
+    @Transactional
+    public String invite(Long eventId, AuthenticatedUser admin) {
+        var event = events.findLockedById(eventId).orElseThrow();
+        if (event.getEventHead() == null) return "To be confirmed";
+        User lead = userRepository.findLockedById(event.getEventHead().getId()).orElseThrow();
+        if (!lead.isActive() || lead.getRole().getName() != RoleName.EVENT_HEAD) return "To be confirmed";
+        return issue(lead, event.getTitle(), admin);
+    }
+
+    private String issue(User user, String event, AuthenticatedUser admin) {
+        LocalDateTime now = LocalDateTime.now();
+        if (!user.canRequest(now)) return "Wait 60 seconds";
+        String code = String.format(java.util.Locale.ROOT, "%06d", RANDOM.nextInt(1_000_000));
+        int minutes = admin == null ? 5 : 10;
+        String hash = passwordEncoder.encode(code);
+        user.issue(hash, now, minutes);
+        Long id = user.getId();
+        String name = user.getFullName(), email = user.getEmail(), username = user.getUsername().startsWith("pending-") ? email : user.getUsername();
+        auditService.log(admin == null ? null : admin.userId(), admin == null ? "PUBLIC" : "ADMIN",
+                "OTP_REQUESTED","USER", id.toString(), event == null ? "Sign in" : event);
+        mail.runAfterCommit(() -> mail.sendCode(id, hash, email, name, username, event, code, minutes));
+        return "Sending";
+    }
+
+    @Transactional(noRollbackFor=ResponseStatusException.class)
     public LoginResponse login(LoginRequest request, RoleName requiredRole) {
-        String identifier = request.username().trim();
-        User user = userRepository.findByUsernameIgnoreCase(identifier)
-                .or(() -> userRepository.findByEmailIgnoreCase(identifier))
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials"));
-
-        if (!user.isActive()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
-        }
-        if (user.getRole().getName() == RoleName.STUDENT && user.isOtpConsumed()) {
-            throw new ResponseStatusException(
-                    HttpStatus.UNAUTHORIZED,
-                    "This One-Time Password was already used. Check your email for the new OTP or click 'Send New OTP'."
-            );
-        }
-        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
-        }
-
+        var invalid = new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid or expired code");
+        User user = account(request.username()).orElseThrow(() -> invalid);
+        String hash = user.validHash();
+        if (hash == null) throw invalid;
         RoleName actualRole = user.getRole().getName();
-        if (requiredRole != null && actualRole != requiredRole) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied for role: " + actualRole.name());
+        if (!passwordEncoder.matches(request.otp(), hash) || (requiredRole != null && actualRole != requiredRole)) {
+            user.failedAttempt();
+            throw invalid;
         }
-
-        boolean mustChange = user.isMustChangePassword();
-        if (actualRole == RoleName.STUDENT) {
-            user.setOtpConsumed(true);
-            user.setMustChangePassword(false);
-            userRepository.save(user);
-            mustChange = false;
-        }
-
-        String token = jwtUtil.generateToken(user.getId(), user.getUsername(), actualRole.name());
+        user.clearCode();
+        String token = jwtUtil.generateToken(user.getId(), user.getUsername(), actualRole.name(), user.getTokenVersion());
         auditService.log(user.getId(), actualRole.name(), "LOGIN", "USER", String.valueOf(user.getId()), "User signed in");
-        return new LoginResponse(token, user.getUsername(), actualRole.name(), user.getId(), mustChange);
+        return new LoginResponse(token, user.getUsername(), actualRole.name(), user.getId());
     }
 
     @Transactional
@@ -90,117 +120,26 @@ public class AuthService {
         if (principal == null) {
             return Map.of("message", "Signed out");
         }
-        User user = userRepository.findById(principal.userId()).orElse(null);
+        User user = userRepository.findWithRoleById(principal.userId()).orElse(null);
         if (user == null) {
             return Map.of("message", "Signed out");
         }
-
-        if (user.getRole().getName() == RoleName.STUDENT) {
-            String nextOtp = generateOtp();
-            user.setPasswordHash(passwordEncoder.encode(nextOtp));
-            user.setOtpConsumed(false);
-            user.setMustChangePassword(false);
-            userRepository.save(user);
-
-            String studentName = studentRepository.findByUserId(user.getId())
-                    .map(Student::getName)
-                    .orElse(user.getUsername());
-            String err = emailService.sendStudentPortalCredentialsSync(
-                    user.getEmail(),
-                    studentName,
-                    "Student Portal Next Login",
-                    user.getUsername(),
-                    nextOtp
-            );
-            auditService.log(user.getId(), "STUDENT", "LOGOUT_OTP_ISSUED", "USER", String.valueOf(user.getId()), "New OTP emailed=" + (err == null));
-            return Map.of(
-                    "message", err == null ? "Signed out. A new OTP has been sent to your email." : "Signed out.",
-                    "emailSent", err == null
-            );
-        }
-
-        auditService.log(user.getId(), user.getRole().getName().name(), "LOGOUT", "USER", String.valueOf(user.getId()), "User signed out");
+        user.setTokenVersion(user.getTokenVersion() + 1);
+        userRepository.save(user);
+        auditService.log(user.getId(), user.getRole().getName().name(), "LOGOUT", "USER", String.valueOf(user.getId()), "Signed out (token revoked)");
         return Map.of("message", "Signed out");
-    }
-
-    @Transactional
-    public Map<String, Object> requestOtp(String identifier) {
-        if (identifier == null || identifier.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please enter your Student ID or Email first");
-        }
-        String key = identifier.trim();
-        User user = userRepository.findByUsernameIgnoreCase(key)
-                .or(() -> userRepository.findByEmailIgnoreCase(key))
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Student portal account not found"));
-
-        if (user.getRole().getName() != RoleName.STUDENT) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "OTP login is for approved Student accounts");
-        }
-        if (!user.isActive()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is deactivated");
-        }
-
-        String nextOtp = generateOtp();
-        user.setPasswordHash(passwordEncoder.encode(nextOtp));
-        user.setOtpConsumed(false);
-        user.setMustChangePassword(false);
-        userRepository.save(user);
-
-        String studentName = studentRepository.findByUserId(user.getId())
-                .map(Student::getName)
-                .orElse(user.getUsername());
-        String err = emailService.sendStudentPortalCredentialsSync(
-                user.getEmail(),
-                studentName,
-                "Student Portal Login",
-                user.getUsername(),
-                nextOtp
-        );
-        if (err != null) {
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Failed to send OTP email: " + err);
-        }
-        auditService.log(user.getId(), "STUDENT", "OTP_REQUESTED", "USER", String.valueOf(user.getId()), "New OTP emailed");
-        return Map.of("message", "A new One-Time Password has been sent to " + user.getEmail());
-    }
-
-    @Transactional
-    public Map<String, Object> changePassword(AuthenticatedUser principal, ChangePasswordRequest req) {
-        User user = userRepository.findById(principal.userId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
-
-        if (!passwordEncoder.matches(req.currentPassword(), user.getPasswordHash())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password is incorrect");
-        }
-        if (passwordEncoder.matches(req.newPassword(), user.getPasswordHash())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "New password must be different from current password");
-        }
-
-        user.setPasswordHash(passwordEncoder.encode(req.newPassword()));
-        user.setMustChangePassword(false);
-        userRepository.save(user);
-
-        auditService.log(user.getId(), user.getRole().getName().name(), "PASSWORD_CHANGED", "USER", String.valueOf(user.getId()), "Password updated");
-        return Map.of("message", "Password updated successfully", "mustChangePassword", false);
     }
 
     @Transactional(readOnly = true)
     public Map<String, Object> getCurrentUser(AuthenticatedUser principal) {
-        User user = userRepository.findById(principal.userId())
+        User user = userRepository.findWithRoleById(principal.userId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         return Map.of(
                 "userId", user.getId(),
                 "username", user.getUsername(),
+                "fullName", user.getFullName() != null ? user.getFullName() : user.getUsername(),
                 "email", user.getEmail(),
-                "role", user.getRole().getName().name(),
-                "mustChangePassword", user.isMustChangePassword()
+                "role", user.getRole().getName().name()
         );
-    }
-
-    private String generateOtp() {
-        StringBuilder sb = new StringBuilder(10);
-        for (int i = 0; i < 10; i++) {
-            sb.append(OTP_CHARS.charAt(RANDOM.nextInt(OTP_CHARS.length())));
-        }
-        return sb.toString();
     }
 }

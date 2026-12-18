@@ -1,8 +1,10 @@
 package com.bhc.bootfeet.security;
 
+import com.bhc.bootfeet.entity.RegistrationStatus;
 import com.bhc.bootfeet.entity.Student;
+import com.bhc.bootfeet.entity.StudentEvent;
+import com.bhc.bootfeet.repository.StudentEventRepository;
 import com.bhc.bootfeet.repository.StudentRepository;
-import com.bhc.bootfeet.repository.StudentVerificationRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -13,13 +15,13 @@ import java.util.List;
 public class StudentAccessGuard {
 
     private final StudentRepository studentRepository;
-    private final StudentVerificationRepository verificationRepository;
+    private final StudentEventRepository studentEventRepository;
 
     public StudentAccessGuard(
             StudentRepository studentRepository,
-            StudentVerificationRepository verificationRepository) {
+            StudentEventRepository studentEventRepository) {
         this.studentRepository = studentRepository;
-        this.verificationRepository = verificationRepository;
+        this.studentEventRepository = studentEventRepository;
     }
 
     public Student requireStudent(AuthenticatedUser principal) {
@@ -30,16 +32,19 @@ public class StudentAccessGuard {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Student profile not linked"));
     }
 
-    public List<Long> getApprovedEventIds(Student student) {
-        return verificationRepository.findByStudentIdAndAdminStatus(student.getId(), "APPROVED").stream()
-                .map(sv -> sv.getEvent().getId())
+    public List<Long> getConfirmedEventIds(Student student) {
+        return studentEventRepository
+                .findActiveByStudentIdWithEventRounds(student.getId(), List.of(RegistrationStatus.CONFIRMED))
+                .stream()
+                .map(se -> se.getEvent().getId())
                 .distinct()
                 .toList();
     }
 
-    public void assertEventApproved(Student student, Long eventId) {
-        if (!verificationRepository.existsByStudentIdAndEventIdAndAdminStatus(student.getId(), eventId, "APPROVED")) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not approved for this event");
+    public void assertEventConfirmed(Student student, Long eventId) {
+        if (!studentEventRepository.existsByStudentIdAndEventIdAndStatus(
+                student.getId(), eventId, RegistrationStatus.CONFIRMED)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not confirmed for this event");
         }
     }
 }

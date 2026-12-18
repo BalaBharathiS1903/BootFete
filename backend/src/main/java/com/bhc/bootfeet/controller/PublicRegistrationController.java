@@ -1,23 +1,24 @@
 package com.bhc.bootfeet.controller;
 
-import com.bhc.bootfeet.dto.PayLookupResponse;
-import com.bhc.bootfeet.dto.RegistrationRequest;
-import com.bhc.bootfeet.dto.RegistrationResponse;
+import com.bhc.bootfeet.dto.RegistrationDto;
 import com.bhc.bootfeet.entity.RegistrationSource;
 import com.bhc.bootfeet.service.RegistrationService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
-import java.util.Map;
 
 @RestController
-@RequestMapping("/api/public/registrations")
+@RequestMapping("/api/public")
 public class PublicRegistrationController {
+
+    public record LookupRequest(
+            @NotBlank(message = "Email is required") @Email(message = "Valid email is required") String email,
+            @NotBlank(message = "Roll/Register number is required") String registerNo
+    ) {}
 
     private final RegistrationService registrationService;
 
@@ -25,42 +26,23 @@ public class PublicRegistrationController {
         this.registrationService = registrationService;
     }
 
-    @PostMapping
+    @PostMapping("/registrations")
     @ResponseStatus(HttpStatus.CREATED)
-    public RegistrationResponse register(@Valid @RequestBody RegistrationRequest request) {
-        return registrationService.register(request, RegistrationSource.WEBSITE);
+    public RegistrationDto.PublicBatchResponse register(@Valid @RequestBody RegistrationDto.RegisterRequest request) {
+        var result = registrationService.register(request, RegistrationSource.WEBSITE, null);
+        return new RegistrationDto.PublicBatchResponse(
+                result.registrations().stream().map(RegistrationDto.PublicRegistration::from).toList(),
+                result.teamCode(), result.teamAccessToken(), result.teamPagePath());
     }
 
-    @GetMapping("/pay/{registrationCode}")
-    public PayLookupResponse lookupForPayment(@PathVariable String registrationCode) {
-        return registrationService.lookupForPayment(registrationCode);
+    @PostMapping("/registrations/history")
+    public List<RegistrationDto.PublicRegistration> lookupHistory(@Valid @RequestBody LookupRequest request) {
+        return registrationService.lookupByEmailAndRegisterNo(request.email(), request.registerNo()).stream()
+                .map(RegistrationDto.PublicRegistration::from).toList();
     }
 
-    @PostMapping("/history")
-    public List<RegistrationResponse> getHistoryByEmail(@RequestBody Map<String, String> body) {
-        String email = body.get("email");
-        if (email == null || email.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Email is required");
-        }
-        return registrationService.getHistoryByEmail(email);
-    }
-
-    @GetMapping("/history")
-    public List<RegistrationResponse> getHistoryByEmailQuery(@RequestParam String email) {
-        if (email == null || email.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Email is required");
-        }
-        return registrationService.getHistoryByEmail(email);
-    }
-
-    @PostMapping(value = "/manual-upi", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public RegistrationResponse submitManualUpi(
-            @RequestParam("registrationCode") String registrationCode,
-            @RequestParam("utrNumber") String utrNumber,
-            @RequestParam(value = "screenshot", required = false) MultipartFile screenshot) {
-        if (registrationCode == null || registrationCode.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Registration code is required");
-        }
-        return registrationService.submitManualUtr(registrationCode, utrNumber, screenshot);
+    @GetMapping("/teams/{accessToken}")
+    public RegistrationDto.TeamPageView getTeamPage(@PathVariable String accessToken) {
+        return registrationService.getTeamPage(accessToken);
     }
 }

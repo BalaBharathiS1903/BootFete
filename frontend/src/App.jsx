@@ -1,152 +1,196 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
-import { MotionConfig } from 'framer-motion';
-import LandingPage from './pages/LandingPage';
-import RegisterPage from './pages/RegisterPage';
-import PayLinkPage from './pages/PayLinkPage';
-import StatusPage from './pages/StatusPage';
-import AdminLoginPage from './pages/admin/AdminLoginPage';
-import AdminDashboardPage from './pages/admin/AdminDashboardPage';
-import AdminParticipantsPage from './pages/admin/AdminParticipantsPage';
-import AdminEventsPage from './pages/admin/AdminEventsPage';
-import AdminEventDetailsPage from './pages/admin/AdminEventDetailsPage';
-import AdminTeamLeadsPage from './pages/admin/AdminTeamLeadsPage';
-import AdminVerificationsPage from './pages/admin/AdminVerificationsPage';
-import AdminTestsPage from './pages/admin/AdminTestsPage';
-import TeamLeadDashboardPage from './pages/teamlead/TeamLeadDashboardPage';
-import TeamLeadVerificationsPage from './pages/teamlead/TeamLeadVerificationsPage';
-import TeamLeadQuestionsPage from './pages/teamlead/TeamLeadQuestionsPage';
-import StudentDashboardPage from './pages/student/StudentDashboardPage';
-import StudentExamPage from './pages/student/StudentExamPage';
-import LoginPage from './pages/auth/LoginPage';
-import ChangePasswordPage from './pages/auth/ChangePasswordPage';
+import RequestProgress, { FullScreenLoader } from './components/common/Busy';
+import { Suspense, lazy } from 'react';
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import ErrorBoundary from './components/common/ErrorBoundary';
 import ProtectedRoute from './components/admin/ProtectedRoute';
+import { NotAuthorisedState } from './components/ui';
+
+const LandingPage = lazy(() => import('./pages/LandingPage'));
+const EventsPage = lazy(() => import('./pages/EventsPage'));
+const EventDetailPage = lazy(() => import('./pages/EventDetailPage'));
+const SchedulePage = lazy(() => import('./pages/SchedulePage'));
+const RegisterPage = lazy(() => import('./pages/RegisterPage'));
+const TeamLeadPage = lazy(() => import('./pages/TeamLeadPage'));
+const StatusPage = lazy(() => import('./pages/StatusPage'));
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
+
+const LoginPage = lazy(() => import('./pages/auth/LoginPage'));
+const AdminLoginPage = lazy(() => import('./pages/auth/AdminLoginPage'));
+
+const EventLeadDashboardPage = lazy(() => import('./pages/eventlead/EventLeadDashboardPage'));
+const EventLeadRegistrationsPage = lazy(() => import('./pages/eventlead/EventLeadRegistrationsPage'));
+const EventLeadConflictsPage = lazy(() => import('./pages/eventlead/EventLeadConflictsPage'));
+const EventLeadMessagesPage = lazy(() => import('./pages/eventlead/EventLeadMessagesPage'));
+const EventLeadQuestionsPage = lazy(() => import('./pages/eventlead/EventLeadQuestionsPage'));
+
+
+const AdminDashboardPage = lazy(() => import('./pages/admin/AdminDashboardPage'));
+const EventOperationsPage = lazy(() => import('./pages/admin/EventOperationsPage'));
+const AdminEventsPage = lazy(() => import('./pages/admin/AdminEventsPage'));
+const AdminParticipantsPage = lazy(() => import('./pages/admin/AdminParticipantsPage'));
+const AdminConflictsPage = lazy(() => import('./pages/admin/AdminConflictsPage'));
+const AdminUsersPage = lazy(() => import('./pages/admin/AdminUsersPage'));
+const AdminTestsPage = lazy(() => import('./pages/admin/AdminTestsPage'));
+const AdminAuditLogsPage = lazy(() => import('./pages/admin/AdminAuditLogsPage'));
+const AdminApiPage = lazy(() => import('./pages/admin/AdminApiPage'));
+
+const StudentDashboardPage = lazy(() => import('./pages/student/StudentDashboardPage'));
+const StudentExamPage = lazy(() => import('./pages/student/StudentExamPage'));
+
+const Retests = lazy(() => import('./pages/admin/Retests'));
+const HeadAccess = lazy(() => import('./pages/admin/HeadAccess'));
+const HeadResults = lazy(()=>import('./pages/eventlead/HeadResults'));
+const Directory = lazy(() => import('./pages/admin/Directory'));
 
 export default function App() {
   return (
-    <MotionConfig reducedMotion="user">
-      <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<LandingPage />} />
-          <Route path="/register" element={<RegisterPage />} />
-          <Route path="/status" element={<StatusPage />} />
-          <Route path="/pay/:registrationCode" element={<PayLinkPage />} />
+    <BrowserRouter>
+      <ErrorBoundary>
+        <RequestProgress />
+        <Suspense fallback={<FullScreenLoader />}>
+          <Routes>
+            {/* Public Pages */}
+            <Route path="/" element={<LandingPage />} />
+            <Route path="/events" element={<EventsPage />} />
+            <Route path="/events/:id" element={<EventDetailPage />} />
+            <Route path="/schedule" element={<SchedulePage />} />
+            <Route path="/register" element={<RegisterPage />} />
+            <Route path="/team/:accessToken" element={<TeamLeadPage />} />
+            <Route path="/status" element={<StatusPage />} />
+            <Route path="/unauthorized" element={<NotAuthorisedState />} />
 
-          <Route path="/login" element={<LoginPage />} />
-          <Route
-            path="/change-password"
-            element={
-              <ProtectedRoute allowedRoles={['ADMIN', 'TEAM_LEAD', 'STUDENT']} allowMustChangePassword>
-                <ChangePasswordPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route path="/admin/login" element={<AdminLoginPage />} />
-          <Route
-            path="/admin/dashboard"
-            element={
-              <ProtectedRoute>
-                <AdminDashboardPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/participants"
-            element={
-              <ProtectedRoute>
-                <AdminParticipantsPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/events"
-            element={
-              <ProtectedRoute>
-                <AdminEventsPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/events/:eventId/participants"
-            element={
-              <ProtectedRoute>
-                <AdminEventDetailsPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/team-leads"
-            element={
-              <ProtectedRoute>
-                <AdminTeamLeadsPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/verifications"
-            element={
-              <ProtectedRoute>
-                <AdminVerificationsPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/examination-control"
-            element={
-              <ProtectedRoute>
-                <AdminTestsPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/tests"
-            element={
-              <ProtectedRoute>
-                <AdminTestsPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/team-lead/dashboard"
-            element={
-              <ProtectedRoute allowedRoles={['TEAM_LEAD']}>
-                <TeamLeadDashboardPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/team-lead/verifications"
-            element={
-              <ProtectedRoute allowedRoles={['TEAM_LEAD']}>
-                <TeamLeadVerificationsPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/team-lead/questions"
-            element={
-              <ProtectedRoute allowedRoles={['TEAM_LEAD']}>
-                <TeamLeadQuestionsPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/student/dashboard"
-            element={
-              <ProtectedRoute allowedRoles={['STUDENT']}>
-                <StudentDashboardPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/student/exam/:testId"
-            element={
-              <ProtectedRoute allowedRoles={['STUDENT']}>
-                <StudentExamPage />
-              </ProtectedRoute>
-            }
-          />
-        </Routes>
-      </BrowserRouter>
-    </MotionConfig>
+            {/* Auth Pages */}
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/admin/login" element={<AdminLoginPage />} />
+            {/* Event Head Portal */}
+            <Route
+              path="/event-lead"
+              element={
+                <ProtectedRoute requiredRole="EVENT_HEAD">
+                  <EventLeadDashboardPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/event-lead/registrations"
+              element={
+                <ProtectedRoute requiredRole="EVENT_HEAD">
+                  <EventLeadRegistrationsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/event-lead/conflicts"
+              element={
+                <ProtectedRoute requiredRole="EVENT_HEAD">
+                  <EventLeadConflictsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/event-lead/messages"
+              element={
+                <ProtectedRoute requiredRole="EVENT_HEAD">
+                  <EventLeadMessagesPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/event-lead/questions"
+              element={
+                <ProtectedRoute requiredRole="EVENT_HEAD">
+                  <EventLeadQuestionsPage />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route path="/event-lead/results" element={<ProtectedRoute requiredRole="EVENT_HEAD"><HeadResults /></ProtectedRoute>} />
+            {/* Admin Portal */}
+            <Route path="/admin/retests" element={<ProtectedRoute requiredRole="ADMIN"><Retests /></ProtectedRoute>} />
+            <Route path="/admin/head-access" element={<ProtectedRoute requiredRole="ADMIN"><HeadAccess /></ProtectedRoute>} />
+            <Route path="/admin/students" element={<ProtectedRoute requiredRole="ADMIN"><Directory kind="students"/></ProtectedRoute>} />
+            <Route
+              path="/admin"
+              element={
+                <ProtectedRoute requiredRole="ADMIN">
+                  <AdminDashboardPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/events"
+              element={
+                <ProtectedRoute requiredRole="ADMIN">
+                  <AdminEventsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/participants"
+              element={
+                <ProtectedRoute requiredRole="ADMIN">
+                  <AdminParticipantsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/conflicts"
+              element={
+                <ProtectedRoute requiredRole="ADMIN">
+                  <AdminConflictsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/users"
+              element={
+                <ProtectedRoute requiredRole="ADMIN">
+                  <AdminUsersPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/tests"
+              element={
+                <ProtectedRoute requiredRole="ADMIN">
+                  <AdminTestsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/audit-logs"
+              element={
+                <ProtectedRoute requiredRole="ADMIN">
+                  <AdminAuditLogsPage />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route path="/admin/operations" element={<ProtectedRoute requiredRole="ADMIN"><EventOperationsPage /></ProtectedRoute>} />
+            <Route path="/admin/api" element={<ProtectedRoute requiredRole="ADMIN"><AdminApiPage /></ProtectedRoute>} />
+
+            {/* Student / Online Test Portal */}
+            <Route
+              path="/student/dashboard"
+              element={
+                <ProtectedRoute requiredRole="STUDENT">
+                  <StudentDashboardPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/student/exam/:attemptId"
+              element={
+                <ProtectedRoute requiredRole="STUDENT">
+                  <StudentExamPage />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+        </Suspense>
+      </ErrorBoundary>
+    </BrowserRouter>
   );
 }

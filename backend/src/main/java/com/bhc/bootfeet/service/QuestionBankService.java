@@ -5,6 +5,7 @@ import com.bhc.bootfeet.entity.*;
 import com.bhc.bootfeet.repository.*;
 import com.bhc.bootfeet.security.AuthenticatedUser;
 import com.bhc.bootfeet.security.EventAccessGuard;
+import com.bhc.bootfeet.util.CsvUtils;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.http.HttpStatus;
@@ -53,11 +54,11 @@ public class QuestionBankService {
     }
 
     @Transactional(readOnly = true)
-    public List<QuestionBankDto.BankSummary> listForTeamLead(AuthenticatedUser principal) {
-        List<Long> assignedIds = eventAccessGuard.getAssignedEventIds(principal);
-        if (assignedIds.isEmpty()) return List.of();
-        return bankRepository.findByEventIdInOrderByCreatedAtDesc(assignedIds).stream()
-                .map(this::toSummary)
+    public List<QuestionBankDto.BankSummary> listForEventLead(AuthenticatedUser principal) {
+        Event assigned = eventAccessGuard.requireEventLeadAssignedEvent(principal);
+        return bankRepository.findByEventIdOrderByCreatedAtDesc(assigned.getId()).stream()
+                .filter(bank -> !"ARCHIVED".equals(bank.getStatus()))
+                .map(summaryMapper())
                 .toList();
     }
 
@@ -66,19 +67,23 @@ public class QuestionBankService {
         List<QuestionBank> banks = (eventId != null)
                 ? bankRepository.findByEventIdOrderByCreatedAtDesc(eventId)
                 : (status != null && !status.isBlank())
-                ? bankRepository.findByStatusOrderByCreatedAtDesc(status.toUpperCase())
-                : bankRepository.findAll();
+                ? bankRepository.findByStatusOrderByCreatedAtDesc(status.toUpperCase(java.util.Locale.ROOT))
+                : bankRepository.findAllByOrderByCreatedAtDesc();
 
         return banks.stream()
                 .filter(b -> status == null || status.isBlank() || status.equalsIgnoreCase(b.getStatus()))
-                .sorted(Comparator.comparing(QuestionBank::getCreatedAt).reversed())
-                .map(this::toSummary)
+                .filter(bank -> !"ARCHIVED".equals(bank.getStatus()))
+                .map(summaryMapper())
                 .toList();
     }
 
     @Transactional
     public QuestionBankDto.BankSummary createBank(AuthenticatedUser principal, QuestionBankDto.CreateBankRequest req) {
-        eventAccessGuard.assertEventAccess(principal, req.eventId());
+        if ("EVENT_HEAD".equals(principal.role())) {
+            eventAccessGuard.assertEventLeadAccess(principal, req.eventId());
+        } else if (!"ADMIN".equals(principal.role())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+        }
         Event event = eventRepository.findById(req.eventId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found"));
         User user = userRepository.findById(principal.userId())
@@ -89,18 +94,18 @@ public class QuestionBankService {
         qb.setCreatedBy(user);
         qb.setTitle(req.title().trim());
         qb.setDescription(req.description());
-        qb.setStatus("DRAFT");
+        qb.setStatus("ADMIN".equals(principal.role()) ? "APPROVED" : "DRAFT");
         qb = bankRepository.save(qb);
 
-        recordApproval(qb, user, principal.role(), null, "DRAFT", "Question bank created");
+        recordApproval(qb, user, principal.role(), null, qb.getStatus(), "Question bank created");
         return toSummary(qb);
     }
 
     @Transactional(readOnly = true)
     public Map<String, Object> getBankDetails(AuthenticatedUser principal, Long bankId) {
         QuestionBank qb = findBankOrThrow(bankId);
-        if ("TEAM_LEAD".equals(principal.role())) {
-            eventAccessGuard.assertEventAccess(principal, qb.getEvent().getId());
+        if ("EVENT_HEAD".equals(principal.role())) {
+            eventAccessGuard.assertEventLeadAccess(principal, qb.getEvent().getId());
         }
 
         List<QuestionBankDto.QuestionItem> questions = questionRepository.findByQuestionBankIdOrderByIdAsc(bankId).stream()
@@ -128,10 +133,12 @@ public class QuestionBankService {
     @Transactional
     public QuestionBankDto.QuestionItem addManualQuestion(AuthenticatedUser principal, Long bankId, QuestionBankDto.QuestionRequest req) {
         QuestionBank qb = findBankOrThrow(bankId);
-        if ("TEAM_LEAD".equals(principal.role())) {
-            eventAccessGuard.assertEventAccess(principal, qb.getEvent().getId());
+        if ("EVENT_HEAD".equals(principal.role())) {
+            eventAccessGuard.assertEventLeadAccess(principal, qb.getEvent().getId());
+            assertEditable(qb);
+        } else if (qb.isLocked()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Question bank is locked because an active test uses it");
         }
-        assertEditable(qb);
 
         String hash = hashQuestion(req.questionText());
         if (questionRepository.existsByQuestionBankIdAndQuestionHash(bankId, hash)) {
@@ -146,9 +153,9 @@ public class QuestionBankService {
     @Transactional
     public QuestionBankDto.QuestionItem updateQuestion(AuthenticatedUser admin, Long bankId, Long questionId, QuestionBankDto.QuestionRequest req) {
         QuestionBank qb = findBankOrThrow(bankId);
-        if (qb.isLocked()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Question bank is locked because an active test uses it");
-        }
+        eventAccessGuard.assertCanAccessEvent(admin,qb.getEvent().getId());
+        if (!"ADMIN".equals(admin.role())) assertEditable(qb);
+        if (qb.isLocked()) throw new ResponseStatusException(HttpStatus.CONFLICT, "Question bank is locked");
         Question q = questionRepository.findById(questionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Question not found"));
         if (!q.getQuestionBank().getId().equals(bankId)) {
@@ -160,18 +167,27 @@ public class QuestionBankService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Duplicate question text");
         }
 
+        String qType = normalizeQuestionType(req.questionType());
         q.setQuestionText(req.questionText().trim());
         q.setQuestionHash(newHash);
-        q.setCorrectOption(normalizeOption(req.correctOption()));
+        q.setQuestionType(qType);
         q.setMarks(req.marks() != null ? req.marks() : 1);
         q.setNegativeMarks(req.negativeMarks() != null ? req.negativeMarks() : 0);
-        q.setDifficulty(req.difficulty() != null && !req.difficulty().isBlank() ? req.difficulty().trim().toUpperCase() : "MEDIUM");
+        q.setDifficulty(req.difficulty() != null && !req.difficulty().isBlank() ? req.difficulty().trim().toUpperCase(java.util.Locale.ROOT) : "MEDIUM");
         q.setExplanation(req.explanation());
+        q.setStarterCode(req.starterCode());
+        q.setExpectedOutput(req.expectedOutput());
 
         q.getOptions().clear();
-        addOptions(q, req.optionA(), req.optionB(), req.optionC(), req.optionD());
-        q = questionRepository.save(q);
+        questionRepository.flush();
+        if ("MCQ".equals(qType)) {
+            q.setCorrectOption(normalizeOption(req.correctOption()));
+            addOptions(q, req.optionA(), req.optionB(), req.optionC(), req.optionD());
+        } else {
+            q.setCorrectOption(null);
+        }
 
+        q = questionRepository.save(q);
         auditService.log(admin.userId(), admin.role(), "QUESTION_EDITED", "QUESTION", String.valueOf(questionId), "Bank " + bankId);
         return toQuestionItem(q);
     }
@@ -179,25 +195,30 @@ public class QuestionBankService {
     @Transactional
     public void deleteQuestion(AuthenticatedUser principal, Long bankId, Long questionId) {
         QuestionBank qb = findBankOrThrow(bankId);
-        if ("TEAM_LEAD".equals(principal.role())) {
-            eventAccessGuard.assertEventAccess(principal, qb.getEvent().getId());
+        if ("EVENT_HEAD".equals(principal.role())) {
+            eventAccessGuard.assertEventLeadAccess(principal, qb.getEvent().getId());
+            assertEditable(qb);
+        } else if (qb.isLocked()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Question bank is locked");
         }
-        assertEditable(qb);
         Question q = questionRepository.findById(questionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Question not found"));
         if (!q.getQuestionBank().getId().equals(bankId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Question does not belong to this bank");
         }
         questionRepository.delete(q);
+        auditService.log(principal.userId(),principal.role(),"QUESTION_DELETED","QUESTION",questionId.toString(),"Bank "+bankId);
     }
 
     @Transactional
     public QuestionBankDto.ImportResult importQuestions(AuthenticatedUser principal, Long bankId, MultipartFile file, boolean dryRun) {
         QuestionBank qb = findBankOrThrow(bankId);
-        if ("TEAM_LEAD".equals(principal.role())) {
-            eventAccessGuard.assertEventAccess(principal, qb.getEvent().getId());
+        if ("EVENT_HEAD".equals(principal.role())) {
+            eventAccessGuard.assertEventLeadAccess(principal, qb.getEvent().getId());
+            assertEditable(qb);
+        } else if (qb.isLocked()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Question bank is locked");
         }
-        assertEditable(qb);
 
         if (file == null || file.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please upload a CSV or XLSX file");
@@ -239,7 +260,7 @@ public class QuestionBankService {
             String optB = getCell(cols, headerMap, "optionb", "b");
             String optC = getCell(cols, headerMap, "optionc", "c");
             String optD = getCell(cols, headerMap, "optiond", "d");
-            String correct = getCell(cols, headerMap, "correctoption", "correct", "answer").toUpperCase();
+            String correct = getCell(cols, headerMap, "correctoption", "correct", "answer").toUpperCase(java.util.Locale.ROOT);
             String marksStr = getCell(cols, headerMap, "marks");
             String diff = getCell(cols, headerMap, "difficulty");
             String expl = getCell(cols, headerMap, "explanation");
@@ -275,7 +296,7 @@ public class QuestionBankService {
             }
 
             QuestionBankDto.QuestionRequest qReq = new QuestionBankDto.QuestionRequest(
-                    qText, optA, optB, optC, optD, correct, marks, 0, diff, expl
+                    qText, "MCQ", optA, optB, optC, optD, correct, null, null, marks, 0, diff, expl
             );
             validToSave.add(buildQuestion(qb, qReq, hash));
         }
@@ -303,7 +324,8 @@ public class QuestionBankService {
     @Transactional
     public QuestionBankDto.BankSummary submitToAdmin(AuthenticatedUser principal, Long bankId) {
         QuestionBank qb = findBankOrThrow(bankId);
-        eventAccessGuard.assertEventAccess(principal, qb.getEvent().getId());
+        eventAccessGuard.assertEventLeadAccess(principal, qb.getEvent().getId());
+        assertEditable(qb);
         if (questionRepository.countByQuestionBankId(bankId) == 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot submit an empty question bank");
         }
@@ -312,14 +334,16 @@ public class QuestionBankService {
         qb = bankRepository.save(qb);
 
         User user = userRepository.findById(principal.userId()).orElseThrow();
-        recordApproval(qb, user, "TEAM_LEAD", from, "SUBMITTED_TO_ADMIN", "Submitted to Admin for review");
-        auditService.log(principal.userId(), "TEAM_LEAD", "QB_SUBMITTED", "QUESTION_BANK", String.valueOf(bankId), qb.getTitle());
+        recordApproval(qb, user, "EVENT_HEAD", from, "SUBMITTED_TO_ADMIN", "Submitted to Admin for review");
+        auditService.log(principal.userId(), "EVENT_HEAD", "QB_SUBMITTED", "QUESTION_BANK", String.valueOf(bankId), qb.getTitle());
         return toSummary(qb);
     }
 
     @Transactional
     public QuestionBankDto.BankSummary adminApprove(AuthenticatedUser admin, Long bankId, String remarks) {
         QuestionBank qb = findBankOrThrow(bankId);
+        if ("APPROVED".equals(qb.getStatus())) return toSummary(qb);
+        requireSubmitted(qb);
         if (questionRepository.countByQuestionBankId(bankId) == 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot approve an empty question bank");
         }
@@ -340,6 +364,7 @@ public class QuestionBankService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Rejection remarks are required");
         }
         QuestionBank qb = findBankOrThrow(bankId);
+        requireSubmitted(qb);
         String from = qb.getStatus();
         qb.setStatus("REJECTED");
         qb.setAdminNotes(remarks.trim());
@@ -357,6 +382,7 @@ public class QuestionBankService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Change request remarks are required");
         }
         QuestionBank qb = findBankOrThrow(bankId);
+        requireSubmitted(qb);
         String from = qb.getStatus();
         qb.setStatus("DRAFT");
         qb.setAdminNotes(remarks.trim());
@@ -367,32 +393,72 @@ public class QuestionBankService {
         return toSummary(qb);
     }
 
+    private void requireSubmitted(QuestionBank bank) {
+        if (bank.isLocked() || !"SUBMITTED_TO_ADMIN".equals(bank.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only submitted banks can be reviewed");
+        }
+    }
+
+    @Transactional
+    public void changeBank(AuthenticatedUser actor,Long id,String title) {
+        QuestionBank bank = findBankOrThrow(id);
+        eventAccessGuard.assertCanAccessEvent(actor,bank.getEvent().getId());
+        if (!"ADMIN".equals(actor.role())) assertEditable(bank);
+        if (bank.isLocked() || "ARCHIVED".equals(bank.getStatus()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"Bank locked");
+        if (title==null) bank.setStatus("ARCHIVED");
+        else bank.setTitle(title.trim());
+        auditService.log(actor.userId(),actor.role(),title==null?"BANK_DELETED":"BANK_EDITED","QUESTION_BANK",id.toString(),bank.getTitle());
+    }
+
     private void assertEditable(QuestionBank qb) {
+        if ("ARCHIVED".equals(qb.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT,"Archived bank");
+        if ("SUBMITTED_TO_ADMIN".equals(qb.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Question bank is awaiting review");
+        }
         if (qb.isLocked() || "APPROVED".equals(qb.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Approved or locked question banks cannot be modified");
         }
     }
 
     private QuestionBank findBankOrThrow(Long id) {
-        return bankRepository.findById(id)
+        return (org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly()
+                ? bankRepository.findWithDetailsById(id) : bankRepository.findLockedById(id))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Question bank not found"));
     }
 
     private Question buildQuestion(QuestionBank qb, QuestionBankDto.QuestionRequest req, String hash) {
+        String qType = normalizeQuestionType(req.questionType());
         Question q = new Question();
         q.setQuestionBank(qb);
         q.setQuestionText(req.questionText().trim());
         q.setQuestionHash(hash);
-        q.setCorrectOption(normalizeOption(req.correctOption()));
+        q.setQuestionType(qType);
         q.setMarks(req.marks() != null ? req.marks() : 1);
         q.setNegativeMarks(req.negativeMarks() != null ? req.negativeMarks() : 0);
-        q.setDifficulty(req.difficulty() != null && !req.difficulty().isBlank() ? req.difficulty().trim().toUpperCase() : "MEDIUM");
+        q.setDifficulty(req.difficulty() != null && !req.difficulty().isBlank() ? req.difficulty().trim().toUpperCase(java.util.Locale.ROOT) : "MEDIUM");
         q.setExplanation(req.explanation());
-        addOptions(q, req.optionA(), req.optionB(), req.optionC(), req.optionD());
+        q.setStarterCode(req.starterCode());
+        q.setExpectedOutput(req.expectedOutput());
+
+        if ("MCQ".equals(qType)) {
+            q.setCorrectOption(normalizeOption(req.correctOption()));
+            addOptions(q, req.optionA(), req.optionB(), req.optionC(), req.optionD());
+        }
         return q;
     }
 
+    private String normalizeQuestionType(String raw) {
+        if (raw == null || raw.isBlank()) return "MCQ";
+        String up = raw.trim().toUpperCase(java.util.Locale.ROOT);
+        if (Set.of("MCQ", "CODING", "TEXT").contains(up)) return up;
+        return "MCQ";
+    }
+
     private void addOptions(Question q, String a, String b, String c, String d) {
+        if (a == null || a.isBlank() || b == null || b.isBlank() || c == null || c.isBlank() || d == null || d.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "All 4 options (A, B, C, D) are required for MCQ questions");
+        }
         Map<String, String> map = new LinkedHashMap<>();
         map.put("A", a.trim());
         map.put("B", b.trim());
@@ -408,7 +474,7 @@ public class QuestionBankService {
     }
 
     private String normalizeOption(String opt) {
-        String norm = opt != null ? opt.trim().toUpperCase() : "";
+        String norm = opt != null ? opt.trim().toUpperCase(java.util.Locale.ROOT) : "";
         if (!VALID_OPTIONS.contains(norm)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "correctOption must be A, B, C, or D");
         }
@@ -456,7 +522,7 @@ public class QuestionBankService {
                 result.add(cols);
             }
         } catch (Exception ex) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Failed to parse XLSX file: " + ex.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Failed to parse XLSX file", ex);
         }
         return result;
     }
@@ -466,35 +532,11 @@ public class QuestionBankService {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {
-                result.add(parseCsvLine(line));
+                result.add(CsvUtils.parseCsvLine(line));
             }
         } catch (Exception ex) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Failed to parse CSV file: " + ex.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Failed to parse CSV file", ex);
         }
-        return result;
-    }
-
-    private List<String> parseCsvLine(String line) {
-        List<String> result = new ArrayList<>();
-        StringBuilder cur = new StringBuilder();
-        boolean inQuotes = false;
-        for (int i = 0; i < line.length(); i++) {
-            char c = line.charAt(i);
-            if (c == '"') {
-                if (inQuotes && i + 1 < line.length() && line.charAt(i + 1) == '"') {
-                    cur.append('"');
-                    i++;
-                } else {
-                    inQuotes = !inQuotes;
-                }
-            } else if (c == ',' && !inQuotes) {
-                result.add(cur.toString().trim());
-                cur.setLength(0);
-            } else {
-                cur.append(c);
-            }
-        }
-        result.add(cur.toString().trim());
         return result;
     }
 
@@ -509,7 +551,17 @@ public class QuestionBankService {
         return "";
     }
 
+    private java.util.function.Function<QuestionBank,QuestionBankDto.BankSummary> summaryMapper() {
+        Map<Long,Long> counts = new HashMap<>();
+        for (var row : questionRepository.groupedCounts()) counts.put((Long)row[0],(Long)row[1]);
+        return bank -> summary(bank,counts.getOrDefault(bank.getId(),0L));
+    }
+
     private QuestionBankDto.BankSummary toSummary(QuestionBank qb) {
+        return summary(qb,questionRepository.countByQuestionBankId(qb.getId()));
+    }
+
+    private QuestionBankDto.BankSummary summary(QuestionBank qb,long count) {
         return new QuestionBankDto.BankSummary(
                 qb.getId(),
                 qb.getEvent().getId(),
@@ -519,7 +571,7 @@ public class QuestionBankService {
                 qb.getStatus(),
                 qb.getAdminNotes(),
                 qb.isLocked(),
-                questionRepository.countByQuestionBankId(qb.getId()),
+                count,
                 qb.getCreatedBy().getUsername(),
                 qb.getCreatedAt(),
                 qb.getUpdatedAt()
@@ -527,16 +579,19 @@ public class QuestionBankService {
     }
 
     private QuestionBankDto.QuestionItem toQuestionItem(Question q) {
-        List<QuestionBankDto.OptionItem> opts = q.getOptions().stream()
+        List<QuestionBankDto.OptionItem> opts = q.getOptions() == null ? List.of() : q.getOptions().stream()
                 .map(o -> new QuestionBankDto.OptionItem(o.getOptionKey(), o.getOptionText()))
                 .toList();
         return new QuestionBankDto.QuestionItem(
                 q.getId(),
                 q.getQuestionText(),
+                q.getQuestionType(),
                 q.getDifficulty(),
                 q.getMarks(),
                 q.getNegativeMarks(),
                 q.getCorrectOption(),
+                q.getStarterCode(),
+                q.getExpectedOutput(),
                 q.getExplanation(),
                 opts
         );

@@ -21,6 +21,11 @@ public class AdminTestController {
         this.examService = examService;
     }
 
+    @GetMapping("/retests")
+    public List<Map<String,Object>> retests(@RequestParam(defaultValue="0") int page) {
+        return examService.retests(page);
+    }
+
     @GetMapping
     public List<ExamDto.TestSummary> listAll() {
         return examService.listAllTests();
@@ -40,6 +45,20 @@ public class AdminTestController {
             @PathVariable Long id,
             @Valid @RequestBody ExamDto.ScheduleTestRequest req) {
         return examService.scheduleTest(admin, id, req);
+    }
+
+    public record Edit(@jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max=120) String title,
+            @jakarta.validation.constraints.Size(max=3000) String description,
+            @jakarta.validation.constraints.Min(1) int durationMinutes) {}
+
+    @PutMapping("/{id}")
+    public void edit(@AuthenticationPrincipal AuthenticatedUser actor, @PathVariable Long id, @Valid @RequestBody Edit req) {
+        examService.edit(actor,id,req.title(),req.description(),req.durationMinutes());
+    }
+
+    @DeleteMapping("/{id}")
+    public void delete(@AuthenticationPrincipal AuthenticatedUser actor, @PathVariable Long id) {
+        examService.cancelTest(actor,id);
     }
 
     @PostMapping("/{id}/start")
@@ -91,9 +110,23 @@ public class AdminTestController {
         return examService.toggleTestActive(admin, id);
     }
 
+    @PostMapping("/attempts/{attemptId}/decision")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void decide(@PathVariable Long attemptId, @AuthenticationPrincipal AuthenticatedUser admin,
+                       @Valid @RequestBody ExamDto.ReviewRequest request) {
+        examService.decide(admin,attemptId,request);
+    }
+
     @GetMapping("/{id}/live-monitor")
     public Map<String, Object> liveMonitor(@PathVariable Long id) {
         return examService.getLiveMonitor(id);
+    }
+
+    @PutMapping("/{id}/results/{resultId}/answers/{questionId}")
+    public ExamDto.ResultItem grade(@AuthenticationPrincipal AuthenticatedUser admin,
+            @PathVariable Long id, @PathVariable Long resultId, @PathVariable Long questionId,
+            @Valid @RequestBody ExamDto.GradeRequest request) {
+        return examService.gradeAnswer(admin, id, resultId, questionId, request.correct());
     }
 
     @GetMapping("/{id}/results")

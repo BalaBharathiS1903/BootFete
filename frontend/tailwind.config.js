@@ -6,26 +6,34 @@ export default {
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],
         display: ['"Plus Jakarta Sans"', 'Inter', 'sans-serif'],
-        manrope: ['Manrope', 'Inter', 'sans-serif']
+        manrope: ['Manrope', 'Inter', 'sans-serif'],
       },
       colors: {
-        offwhite: '#E6EEF6',
-        surface: '#F7FAFD',
-        ink: '#1E293B',
-        muted: '#64748B',
-        emeraldBrand: '#1E293B',
-        pastel: {
-          purple: '#DCE8F7',
-          purpleStrong: '#1E293B',
-          cyan: '#E0F2FE',
-          orange: '#E2E8F0',
-          yellow: '#EFF6FF'
-        }
+        canvas: 'var(--bg-canvas)',
+        surface: 'var(--bg-surface)',
+        well: 'var(--bg-well)',
+        obsidian: {
+          DEFAULT: '#363D4E',
+          hover: '#252B38',
+        },
+        ink: {
+          DEFAULT: '#1E2432',
+          secondary: '#525E72',
+          muted: '#5E6B80',
+        },
+        subtlePill: '#DFE5EF',
       },
       boxShadow: {
-        soft: '0 12px 32px -8px rgba(17, 17, 17, 0.08)'
-      }
-    }
+        frame: 'var(--shadow-frame)',
+        soft: 'var(--shadow-card)',
+        lift: 'var(--shadow-lift)',
+      },
+      borderRadius: {
+        frame: 'var(--radius-frame)',
+        panel: 'var(--radius-panel)',
+        card: 'var(--radius-card)',
+      },
+    },
   },
-  plugins: []
+  plugins: [],
 };

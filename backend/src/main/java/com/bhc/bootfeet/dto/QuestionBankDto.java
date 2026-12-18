@@ -16,11 +16,14 @@ public class QuestionBankDto {
 
     public record QuestionRequest(
             @NotBlank String questionText,
-            @NotBlank String optionA,
-            @NotBlank String optionB,
-            @NotBlank String optionC,
-            @NotBlank String optionD,
-            @NotBlank String correctOption,
+            String questionType,
+            String optionA,
+            String optionB,
+            String optionC,
+            String optionD,
+            String correctOption,
+            String starterCode,
+            String expectedOutput,
             @Min(1) Integer marks,
             @Min(0) Integer negativeMarks,
             String difficulty,
@@ -32,10 +35,13 @@ public class QuestionBankDto {
     public record QuestionItem(
             Long id,
             String questionText,
+            String questionType,
             String difficulty,
             int marks,
             int negativeMarks,
             String correctOption,
+            String starterCode,
+            String expectedOutput,
             String explanation,
             List<OptionItem> options
     ) {}

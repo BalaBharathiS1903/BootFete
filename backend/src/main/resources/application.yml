@@ -1,4 +1,4 @@
-﻿server:
+server:
   port: ${PORT:8080}
   tomcat:
     threads:
@@ -12,8 +12,8 @@ spring:
       max-file-size: 5MB
       max-request-size: 5MB
   datasource:
-    url: ${DB_URL:jdbc:mysql://localhost:3306/bootfeet_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata}
-    username: ${DB_USERNAME:root}
+    url: ${DB_URL:jdbc:mysql://localhost:3306/bootfeet_db?createDatabaseIfNotExist=true&useSSL=true&requireSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata}
+    username: ${DB_USERNAME:bootfeet_app}
     password: ${DB_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
@@ -25,15 +25,29 @@ spring:
     properties:
       hibernate:
         dialect: org.hibernate.dialect.MySQLDialect
-        format_sql: true
+        default_batch_fetch_size: 50
+        format_sql: false
   flyway:
     enabled: true
     baseline-on-migrate: true
     baseline-version: 1
+  cache:
+    type: ${CACHE_TYPE:redis}
+    redis:
+      time-to-live: 120000
+      cache-null-values: false
+  data:
+    redis:
+      repositories:
+        enabled: false
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 2000ms
   mail:
     host: ${MAIL_HOST:smtp.gmail.com}
     port: ${MAIL_PORT:587}
-    username: ${MAIL_USERNAME:balabharathis1905@gmail.com}
+    username: ${MAIL_USERNAME:}
     password: ${MAIL_PASSWORD:}
     properties:
       mail:
@@ -41,6 +55,12 @@ spring:
           auth: true
           starttls:
             enable: true
+            required: true
+          connectiontimeout: 10000
+          timeout: 15000
+          writetimeout: 15000
+          ssl:
+            checkserveridentity: true
 
 app:
   event:
@@ -49,21 +69,26 @@ app:
     college: Bishop Heber College, Trichy
     date: 20/01/2027
     venue: CS Block, Bishop Heber College, Trichy
+    lunch-break: 12:30 PM - 01:30 PM
   jwt:
-    secret: ${JWT_SECRET:dev-only-secret-key-change-in-production-minimum-32-chars}
+    secret: ${JWT_SECRET}
     expiration-ms: ${JWT_EXPIRATION_MS:86400000}
   admin:
     default-username: ${ADMIN_DEFAULT_USERNAME:admin}
-    default-email: ${ADMIN_DEFAULT_EMAIL:balabharathis1905@gmail.com}
-    default-password: ${ADMIN_DEFAULT_PASSWORD:Bala@bhc_4181}
-  razorpay:
-    key-id: ${RAZORPAY_KEY_ID:}
-    key-secret: ${RAZORPAY_KEY_SECRET:}
-    webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
-  upi:
-    id: ${UPI_ID:balabharathi617@okhdfcbank}
-    name: ${UPI_NAME:BOOTFETE MCA BHC}
+    email: ${ADMIN_EMAIL}
+  security:
+    require-strong-secrets: ${REQUIRE_STRONG_SECRETS:false}
+    disallow-root-db: ${DISALLOW_ROOT_DB:false}
   google-form:
     secret: ${GOOGLE_FORM_SECRET:}
-    sheet-id: ${GOOGLE_SHEET_ID:1MWs9B1vtM4GqUR_Zpy3lGWAszq3IoVPdeug6MWhVBYo}
+    sheet-id: ${GOOGLE_SHEET_ID:}
+    service-account-json-path: ${GOOGLE_SERVICE_ACCOUNT_JSON_PATH:}
+    access-token: ${GOOGLE_SHEETS_ACCESS_TOKEN:}
   frontend-url: ${FRONTEND_URL:http://localhost:5173}
+
+springdoc:
+  api-docs:
+    path: /api/admin/openapi
+  swagger-ui:
+    enabled: false
+  packages-to-scan: com.bhc.bootfeet.controller

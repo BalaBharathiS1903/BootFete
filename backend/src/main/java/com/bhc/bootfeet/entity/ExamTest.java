@@ -8,11 +8,15 @@ import java.time.LocalDateTime;
 @Table(name = "tests")
 public class ExamTest {
 
+    private Integer capacity;
+    public Integer getCapacity() { return capacity; }
+    public void setCapacity(Integer value) { capacity = value; }
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @ManyToOne(fetch = FetchType.EAGER, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "event_id", nullable = false)
     private Event event;
 
@@ -119,7 +123,8 @@ public class ExamTest {
     public int getPassingMarks() { return passingMarks; }
     public void setPassingMarks(int passingMarks) { this.passingMarks = passingMarks; }
 
-    public int getMaxViolations() { return maxViolations; }
+    // Apply the live policy to older tests too, including sessions already in progress.
+    public int getMaxViolations() { return 3; }
     public void setMaxViolations(int maxViolations) { this.maxViolations = maxViolations; }
 
     public boolean isActive() { return active; }
@@ -152,7 +157,7 @@ public class ExamTest {
     public boolean isResultsPublished() { return resultsPublished; }
     public void setResultsPublished(boolean resultsPublished) { this.resultsPublished = resultsPublished; }
 
-    public boolean isProctoringEnabled() { return proctoringEnabled; }
+    public boolean isProctoringEnabled() { return true; }
     public void setProctoringEnabled(boolean proctoringEnabled) { this.proctoringEnabled = proctoringEnabled; }
 
     public LocalDateTime getStartTime() { return startTime; }

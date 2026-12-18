@@ -1,3 +1,5 @@
+@import './styles/tokens.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -5,6 +7,15 @@
 @layer base {
   html {
     scroll-behavior: smooth;
+    color: var(--ink-primary);
+    background-color: var(--bg-canvas);
+    font-family: var(--font-sans);
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    -webkit-font-smoothing: antialiased;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -14,18 +25,25 @@
   }
 }
 
-.ice-bg {
-  background: radial-gradient(circle at 15% 15%, #F8FBFF 0%, #E6EEF6 45%, #D7E3F0 100%);
+.ice-bg,
+.ice-canvas {
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(circle at 12% 10%, rgba(255, 255, 255, 0.92) 0%, transparent 45%),
+    radial-gradient(circle at 88% 18%, rgba(219, 230, 245, 0.72) 0%, transparent 48%),
+    radial-gradient(circle at 50% 95%, rgba(223, 232, 245, 0.65) 0%, transparent 50%),
+    linear-gradient(145deg, #F5F8FC 0%, #EDF2F8 52%, #E4ECF6 100%);
 }
 
-.glass-card {
-  background: rgba(255, 255, 255, 0.72);
+.glass-card,
+.frosted-frame {
+  background: var(--bg-surface-glass);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(255, 255, 255, 0.85);
+  border: 1px solid var(--border-glass);
+  box-shadow: var(--shadow-frame);
 }
 
-.dot-pattern {
-  background-image: radial-gradient(rgba(17, 17, 17, 0.14) 1.5px, transparent 1.5px);
-  background-size: 18px 18px;
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }

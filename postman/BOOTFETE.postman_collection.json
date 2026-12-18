@@ -1,0 +1,435 @@
+{
+  "info": {
+    "name": "BOOTFETE isolated test profile",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Public health",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/public/health",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Database ready\", () => pm.expect(pm.response.json().database).to.eql(\"UP\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Public events",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/public/events",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"List response\", () => pm.expect(pm.response.json()).to.be.an(\"array\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Public schedule",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/public/schedule",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Schedule rounds\", () => pm.expect(pm.response.json().rounds).to.be.an(\"array\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Anonymous users",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/admin/users",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));",
+              "pm.test(\"JSON\", () => pm.response.to.be.json);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Test administrator",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/auth/login",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"username\":\"admin\",\"otp\":\"{{adminOtp}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"JSON\", () => pm.response.to.be.json);",
+              "pm.collectionVariables.set(\"token\", pm.response.json().token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "admin/users",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/admin/users",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"JSON\", () => pm.response.to.be.json);",
+              "pm.test(\"List\", () => pm.expect(pm.response.json()).to.be.an(\"array\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "admin/conflicts",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/admin/conflicts",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"JSON\", () => pm.response.to.be.json);",
+              "pm.test(\"List\", () => pm.expect(pm.response.json()).to.be.an(\"array\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "messages/admin/all",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/messages/admin/all",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"JSON\", () => pm.response.to.be.json);",
+              "pm.test(\"List\", () => pm.expect(pm.response.json()).to.be.an(\"array\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Missing spreadsheet configuration",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/admin/import/google-sheet",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+              "pm.test(\"JSON\", () => pm.response.to.be.json);",
+              "pm.test(\"Configuration error\", () => pm.expect(pm.response.json().error).to.include(\"GOOGLE_SHEET_ID\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Missing secret",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/integrations/google-form",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));",
+              "pm.test(\"JSON\", () => pm.response.to.be.json);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Invalid payload",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/integrations/google-form",
+        "header": [
+          {
+            "key": "X-FORM-SECRET",
+            "value": "{{formSecret}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+              "pm.test(\"JSON\", () => pm.response.to.be.json);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Unknown endpoint",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/admin/unknown",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));",
+              "pm.test(\"JSON\", () => pm.response.to.be.json);",
+              "pm.test(\"API error\", () => pm.expect(pm.response.json().error).to.eql(\"API endpoint not found\"));",
+              "pm.collectionVariables.unset(\"token\");"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Wrong form secret",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/integrations/google-form",
+        "header": [
+          {
+            "key": "X-FORM-SECRET",
+            "value": "invalid"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-FORM-DELIVERY-ID",
+            "value": "postman-local-{{runId}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\":\"Postman Test\",\"registerNo\":\"PM-TEST-{{runId}}\",\"department\":\"MCA\",\"year\":\"I MCA\",\"email\":\"pm-test-{{runId}}@example.org\",\"phone\":\"9876543210\",\"eventTitles\":[\"Debugging\"]}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));",
+              "pm.test(\"JSON\", () => pm.response.to.be.json);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Create registration",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/integrations/google-form",
+        "header": [
+          {
+            "key": "X-FORM-SECRET",
+            "value": "{{formSecret}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-FORM-DELIVERY-ID",
+            "value": "postman-local-{{runId}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\":\"Postman Test\",\"registerNo\":\"PM-TEST-{{runId}}\",\"department\":\"MCA\",\"year\":\"I MCA\",\"email\":\"pm-test-{{runId}}@example.org\",\"phone\":\"9876543210\",\"eventTitles\":[\"Debugging\"]}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"JSON\", () => pm.response.to.be.json);",
+              "pm.test(\"importedCount\", () => pm.expect(pm.response.json().importedCount).to.eql(1));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Retry delivery",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/integrations/google-form",
+        "header": [
+          {
+            "key": "X-FORM-SECRET",
+            "value": "{{formSecret}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-FORM-DELIVERY-ID",
+            "value": "postman-local-{{runId}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\":\"Postman Test\",\"registerNo\":\"PM-TEST-{{runId}}\",\"department\":\"MCA\",\"year\":\"I MCA\",\"email\":\"pm-test-{{runId}}@example.org\",\"phone\":\"9876543210\",\"eventTitles\":[\"Debugging\"]}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"JSON\", () => pm.response.to.be.json);",
+              "pm.test(\"replayedCount\", () => pm.expect(pm.response.json().replayedCount).to.eql(1));"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (!pm.variables.get('runId')) pm.variables.set('runId', pm.variables.replaceIn('{{$guid}}').slice(0, 8));"
+        ]
+      }
+    }
+  ]
+}

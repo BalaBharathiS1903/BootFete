@@ -40,16 +40,22 @@ public class Question {
     @Column(name = "negative_marks", nullable = false)
     private int negativeMarks = 0;
 
-    @Column(name = "correct_option", nullable = false, length = 5)
+    @Column(name = "correct_option", length = 5)
     private String correctOption;
 
     @Column(columnDefinition = "TEXT")
     private String explanation;
 
+    @Column(name = "starter_code", columnDefinition = "TEXT")
+    private String starterCode;
+
+    @Column(name = "expected_output", columnDefinition = "TEXT")
+    private String expectedOutput;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
-    @OneToMany(mappedBy = "question", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @OneToMany(mappedBy = "question", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @OrderBy("optionKey ASC")
     private List<QuestionOption> options = new ArrayList<>();
 
@@ -87,6 +93,12 @@ public class Question {
 
     public String getExplanation() { return explanation; }
     public void setExplanation(String explanation) { this.explanation = explanation; }
+
+    public String getStarterCode() { return starterCode; }
+    public void setStarterCode(String starterCode) { this.starterCode = starterCode; }
+
+    public String getExpectedOutput() { return expectedOutput; }
+    public void setExpectedOutput(String expectedOutput) { this.expectedOutput = expectedOutput; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
 

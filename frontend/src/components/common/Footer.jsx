@@ -1,55 +1,33 @@
 import { Link } from 'react-router-dom';
+import { Phone, MapPin } from 'lucide-react';
 import { BootfeetLogo } from './MotionPrimitives';
-import { EVENT_META } from '../../data/eventConfig';
+import { FEST_META } from '../../data/eventConfig';
 
 export default function Footer() {
   return (
-    <footer className="bg-white/60 backdrop-blur-md border-t border-white/80 pt-14 pb-10">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 grid sm:grid-cols-2 lg:grid-cols-5 gap-10 text-sm text-[#64748B]">
-        <div className="lg:col-span-2">
-          <div className="flex items-center gap-2.5 font-display font-extrabold text-lg text-[#1E293B] mb-3">
-            <BootfeetLogo className="w-8 h-8" />
-            <span>{EVENT_META.name}</span>
+    <footer className="mt-12 bg-[#0a1627] text-[#cbd5e1]">
+      <div className="mx-auto max-w-7xl grid gap-9 px-8 py-8 sm:grid-cols-2 lg:grid-cols-[1.3fr_1fr_1fr] lg:py-12">
+        <div className="space-y-5">
+          <div className="flex gap-3 items-center">
+            <img src="/assets/crest.jpg" alt="" className="w-[51px] h-[51px] p-1 bg-white rounded-xl object-contain" />
+            <div><strong className="text-white text-lg tracking-tight">Bishop Heber College</strong>
+              <p className="text-[#edb318] tracking-widest text-sm">AUTONOMOUS</p>
+            </div>
           </div>
-          <p className="leading-relaxed max-w-sm">
-            {EVENT_META.tagline} conducted by the Department of {EVENT_META.department},{' '}
-            {EVENT_META.college}.
-          </p>
+          <address className="not-italic max-w-[290px] leading-7">Post Box No. 615, Tiruchirappalli – 620 017, Tamil Nadu, India.</address>
+          <div className="text-[#9bacbf] space-y-2">
+            <a href="tel:04312770136" className="flex items-center gap-2 hover:text-white"><Phone size={15} color="#edb318" />0431-2770136</a>
+            <p className="flex items-center gap-2"><MapPin size={15} color="#edb318"/>Tiruchirappalli, Tamil Nadu</p>
+          </div>
         </div>
-
-        <div>
-          <div className="font-bold text-[#1E293B] mb-3 text-xs uppercase tracking-wider">Explore</div>
-          <ul className="space-y-2">
-            <li><a href="/#home" className="hover:text-[#1E293B]">Home</a></li>
-            <li><a href="/#about" className="hover:text-[#1E293B]">About</a></li>
-            <li><a href="/#events" className="hover:text-[#1E293B]">Events</a></li>
-            <li><a href="/#highlights" className="hover:text-[#1E293B]">Highlights</a></li>
-          </ul>
+        <div className="space-y-3">
+          <div className="flex items-center gap-3 text-white font-bold"><BootfeetLogo className="w-12 h-12 rounded-full"/> BOOTFETE 2027</div>
+          <p>{FEST_META.tagline}</p><p>{FEST_META.dateLabel}</p>
         </div>
-
-        <div>
-          <div className="font-bold text-[#1E293B] mb-3 text-xs uppercase tracking-wider">Information</div>
-          <ul className="space-y-2">
-            <li><a href="/#about" className="hover:text-[#1E293B]">Event Schedule</a></li>
-            <li><Link to="/register" className="hover:text-[#1E293B]">Registration</Link></li>
-            <li><a href={EVENT_META.googleFormUrl} target="_blank" rel="noreferrer" className="hover:text-[#1E293B]">Google Form</a></li>
-            <li><Link to="/status" className="hover:text-[#1E293B]">My Registrations</Link></li>
-          </ul>
-        </div>
-
-        <div>
-          <div className="font-bold text-[#1E293B] mb-3 text-xs uppercase tracking-wider">Contact</div>
-          <ul className="space-y-2">
-            <li>{EVENT_META.email}</li>
-            <li>{EVENT_META.phone}</li>
-            <li>{EVENT_META.venue}</li>
-          </ul>
-        </div>
-      </div>
-
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 mt-12 pt-6 border-t border-[#1E293B]/10 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#64748B]">
-        <span>Copyright © 2026 {EVENT_META.name}. All rights reserved.</span>
-        <span>{EVENT_META.date} · {EVENT_META.venue}</span>
+        <nav aria-label="Footer" className="grid grid-cols-2 gap-4 text-sm content-start">
+          {Object.entries({'/':'Home','/events':'Events','/schedule':'Schedule','/register':'Register','/status':'Check Status','/login':'Portal Login'}).map(([to,label]) =>
+            <Link className="hover:text-[#edb318]" key={to} to={to}>{label}</Link>)}
+        </nav>
       </div>
     </footer>
   );

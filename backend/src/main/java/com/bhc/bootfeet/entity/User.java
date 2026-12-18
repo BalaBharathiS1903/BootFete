@@ -17,21 +17,67 @@ public class User {
     @Column(nullable = false, unique = true, length = 150)
     private String email;
 
-    @Column(name = "password_hash", nullable = false)
-    private String passwordHash;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name="otp_hash")
+    private String otpHash;
+    private LocalDateTime otpExpires;
+    private LocalDateTime otpRequested;
+    private int otpErrors;
+    private LocalDateTime loginMailAt;
+    private String loginMailState;
 
-    @ManyToOne(fetch = FetchType.EAGER, optional = false)
-    @JoinColumn(name = "role_id", nullable = false)
+    public LocalDateTime getLoginMailAt() { return loginMailAt; }
+    public String getLoginMailState() {
+        if ("Sending".equals(loginMailState) && otpRequested != null && otpRequested.plusMinutes(2).isBefore(LocalDateTime.now()))
+            return "Failed";
+        return loginMailState;
+    }
+    public boolean canRequest(LocalDateTime now) {
+        return otpRequested == null || !otpRequested.plusSeconds(60).isAfter(now);
+    }
+    public void issue(String hash, LocalDateTime now, int minutes) {
+        otpRequested = now;
+        otpExpires = now.plusMinutes(minutes);
+        otpHash = hash;
+        otpErrors = 0;
+        loginMailState = "Sending";
+    }
+    public void delivered(String hash, boolean sent) {
+        if (!java.util.Objects.equals(hash, otpHash)) return;
+        loginMailState = sent ? "Sent" : "Failed";
+        if (sent) loginMailAt = LocalDateTime.now();
+        else clearCode();
+    }
+    public String validHash() {
+        return otpExpires != null && otpExpires.isAfter(LocalDateTime.now()) && otpErrors < 5 ? otpHash : null;
+    }
+    public void failedAttempt() { if (++otpErrors >= 5) clearCode(); }
+    public void clearCode() { otpHash = null; otpExpires = null; }
+
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "role_id")
     private Role role;
+
+    @Column(name = "full_name", length = 120)
+    private String fullName;
+
+    @Column(length = 25)
+    private String phone;
+
+    @Column(length = 100)
+    private String department;
+
+    @Column(name = "staff_code", length = 40)
+    private String staffCode;
 
     @Column(nullable = false)
     private boolean active = true;
 
-    @Column(name = "must_change_password", nullable = false)
-    private boolean mustChangePassword = false;
 
-    @Column(name = "otp_consumed", nullable = false)
-    private boolean otpConsumed = false;
+
+    @Column(name = "token_version", nullable = false)
+    private int tokenVersion = 0;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
@@ -43,11 +89,14 @@ public class User {
     protected void onCreate() {
         this.createdAt = LocalDateTime.now();
         this.updatedAt = LocalDateTime.now();
+        if (this.email != null) this.email = this.email.trim().toLowerCase();
+        if (this.username != null) this.username = this.username.trim().toLowerCase();
     }
 
     @PreUpdate
     protected void onUpdate() {
         this.updatedAt = LocalDateTime.now();
+        if (this.email != null) this.email = this.email.trim().toLowerCase();
     }
 
     public Long getId() { return id; }
@@ -57,22 +106,31 @@ public class User {
     public void setUsername(String username) { this.username = username; }
 
     public String getEmail() { return email; }
-    public void setEmail(String email) { this.email = email; }
+    public void setEmail(String email) { if (!java.util.Objects.equals(this.email,email)) clearCode(); this.email = email; }
 
-    public String getPasswordHash() { return passwordHash; }
-    public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
 
     public Role getRole() { return role; }
     public void setRole(Role role) { this.role = role; }
 
+    public String getFullName() { return fullName; }
+    public void setFullName(String fullName) { this.fullName = fullName; }
+
+    public String getPhone() { return phone; }
+    public void setPhone(String phone) { this.phone = phone; }
+
+    public String getDepartment() { return department; }
+    public void setDepartment(String department) { this.department = department; }
+
+    public String getStaffCode() { return staffCode; }
+    public void setStaffCode(String staffCode) { this.staffCode = staffCode; }
+
     public boolean isActive() { return active; }
-    public void setActive(boolean active) { this.active = active; }
+    public void setActive(boolean active) { this.active = active; if (!active) clearCode(); }
 
-    public boolean isMustChangePassword() { return mustChangePassword; }
-    public void setMustChangePassword(boolean mustChangePassword) { this.mustChangePassword = mustChangePassword; }
 
-    public boolean isOtpConsumed() { return otpConsumed; }
-    public void setOtpConsumed(boolean otpConsumed) { this.otpConsumed = otpConsumed; }
+
+    public int getTokenVersion() { return tokenVersion; }
+    public void setTokenVersion(int tokenVersion) { this.tokenVersion = tokenVersion; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }

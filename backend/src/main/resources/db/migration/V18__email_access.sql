@@ -1,0 +1,11 @@
+ALTER TABLE users MODIFY COLUMN password_hash VARCHAR(255) NULL;
+ALTER TABLE users ADD COLUMN otp_hash VARCHAR(100);
+ALTER TABLE users ADD COLUMN otp_expires DATETIME(6);
+ALTER TABLE users ADD COLUMN otp_requested DATETIME(6);
+ALTER TABLE users ADD COLUMN otp_errors INT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN login_mail_at DATETIME(6);
+ALTER TABLE users ADD COLUMN login_mail_state VARCHAR(20);
+ALTER TABLE users ADD COLUMN support_event_id BIGINT;
+ALTER TABLE users ADD CONSTRAINT fk_support_event FOREIGN KEY (support_event_id) REFERENCES events(id);
+CREATE INDEX idx_support_event ON users(support_event_id);
+UPDATE users SET token_version = token_version + 1;

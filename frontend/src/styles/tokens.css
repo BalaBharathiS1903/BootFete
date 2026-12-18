@@ -1,0 +1,61 @@
+/* BOOTFETE 2027 Design Tokens — Frosted Ice-Mist & Obsidian Slate System */
+:root {
+  /* Atmospheric Canvas & Surface Hierarchy */
+  --bg-canvas: #EDF2F8;
+  --bg-canvas-deep: #E2EAF4;
+  --bg-surface: #FFFFFF;
+  --bg-surface-glass: rgba(255, 255, 255, 0.90);
+  --bg-well: #F4F7FC;
+  --bg-subtle-pill: #DFE5EF;
+  --bg-subtle-pill-hover: #D3DBE8;
+
+  /* Borders */
+  --border-subtle: #E2E8F0;
+  --border-strong: #CBD5E1;
+  --border-glass: rgba(255, 255, 255, 0.92);
+
+  /* Brand & Action Accents */
+  --accent-primary: #363D4E;
+  --accent-primary-hover: #252B38;
+  --accent-primary-ink: #FFFFFF;
+  --accent-soft: #EBF1FA;
+  --accent-soft-ink: #2E4A7D;
+
+  /* Typography Ink (WCAG AA+ contrast on #FFFFFF and #F4F7FC) */
+  --ink-primary: #1E2432;
+  --ink-secondary: #525E72;
+  --ink-muted: #5E6B80;
+
+  /* Semantic Status Tokens */
+  --status-info-bg: #EBF1FA;
+  --status-info-ink: #2E4A7D;
+  --status-info-border: #D2DFF2;
+
+  --status-success-bg: #E8F6EE;
+  --status-success-ink: #166534;
+  --status-success-border: #BBF7D0;
+
+  --status-warning-bg: #FEF5E6;
+  --status-warning-ink: #92400E;
+  --status-warning-border: #FDE68A;
+
+  --status-danger-bg: #FEECEE;
+  --status-danger-ink: #991B1B;
+  --status-danger-border: #FECDD3;
+
+  /* Shape & Radii Scale */
+  --radius-frame: 28px;
+  --radius-panel: 22px;
+  --radius-card: 16px;
+  --radius-input: 12px;
+  --radius-pill: 9999px;
+
+  /* Elevation Shadows */
+  --shadow-frame: 0 24px 64px -16px rgba(30, 41, 59, 0.10);
+  --shadow-card: 0 8px 24px -8px rgba(30, 41, 59, 0.06);
+  --shadow-lift: 0 18px 36px -10px rgba(30, 41, 59, 0.14);
+
+  /* Fonts */
+  --font-display: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  --font-sans: 'Inter', system-ui, sans-serif;
+}

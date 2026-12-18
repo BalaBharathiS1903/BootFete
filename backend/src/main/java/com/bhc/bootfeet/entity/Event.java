@@ -1,13 +1,29 @@
 package com.bhc.bootfeet.entity;
 
 import jakarta.persistence.*;
-import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 @Entity
 @Table(name = "events")
 public class Event {
+
+    @Embedded private EventInformation information;
+    @Column(nullable=false) private boolean published = true;
+    @Column(name="edited_at") private LocalDateTime editedAt;
+    @Column(name="edited_by") private Long editedBy;
+
+    public EventInformation getInformation() { return information; }
+    public void setInformation(EventInformation value) { information = value; }
+    public boolean isPublished() { return published; }
+    public void setPublished(boolean value) { published = value; }
+    public Long getEditedBy() { return editedBy; }
+    public LocalDateTime getEditedAt() { return editedAt; }
+    public void recordEdit(Long actor) {
+        editedAt = LocalDateTime.now();
+        editedBy = actor;
+    }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -22,32 +38,49 @@ public class Event {
     @Column(name = "category_color", nullable = false, length = 20)
     private String categoryColor = "purple";
 
-    @Column(name = "event_date", nullable = false)
-    private LocalDate eventDate;
-
-    @Column(name = "event_time", nullable = false, length = 50)
-    private String eventTime;
-
-    @Column(nullable = false, length = 200)
-    private String venue;
-
     @Column(name = "map_link", length = 500)
     private String mapLink;
 
-    @Column(nullable = false, precision = 10, scale = 2)
-    private BigDecimal fee = BigDecimal.ZERO;
+    @Enumerated(EnumType.STRING)
+    @Column(name = "event_type", nullable = false, length = 20)
+    private EventType eventType = EventType.INDIVIDUAL;
 
-    @Column(name = "coordinator_name", nullable = false, length = 120)
-    private String coordinatorName;
+    @Column(name = "min_team_size", nullable = false)
+    private int minTeamSize = 1;
 
-    @Column(name = "coordinator_phone", nullable = false, length = 25)
-    private String coordinatorPhone;
+    @Column(name = "max_team_size", nullable = false)
+    private int maxTeamSize = 1;
+
+    @OneToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "event_lead_user_id", unique = true)
+    private User eventHead;
+
+    @Column(name = "staff_coordinator_name", length=200, nullable=false)
+    private String staffCoordinatorName = "To be confirmed";
+
+    @Column(nullable=false)
+    private int price = 150;
 
     @Column(name = "is_open", nullable = false)
     private boolean isOpen = true;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
+
+    @OneToMany(mappedBy = "event", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("roundDate ASC, startTime ASC")
+    private List<Round> rounds = new ArrayList<>();
+
+    @Column(name = "completed_at")
+    private LocalDateTime completedAt;
+
+    @Column(name = "registration_form", columnDefinition = "TEXT")
+    private String registrationForm;
+
+    public LocalDateTime getCompletedAt() { return completedAt; }
+    public void complete() { completedAt = LocalDateTime.now(); isOpen = false; }
+    public String getRegistrationForm() { return registrationForm; }
+    public void setRegistrationForm(String value) { registrationForm = value; }
 
     @PrePersist
     protected void onCreate() {
@@ -66,29 +99,31 @@ public class Event {
     public String getCategoryColor() { return categoryColor; }
     public void setCategoryColor(String categoryColor) { this.categoryColor = categoryColor; }
 
-    public LocalDate getEventDate() { return eventDate; }
-    public void setEventDate(LocalDate eventDate) { this.eventDate = eventDate; }
-
-    public String getEventTime() { return eventTime; }
-    public void setEventTime(String eventTime) { this.eventTime = eventTime; }
-
-    public String getVenue() { return venue; }
-    public void setVenue(String venue) { this.venue = venue; }
-
     public String getMapLink() { return mapLink; }
     public void setMapLink(String mapLink) { this.mapLink = mapLink; }
 
-    public BigDecimal getFee() { return fee; }
-    public void setFee(BigDecimal fee) { this.fee = fee; }
+    public EventType getEventType() { return eventType; }
+    public void setEventType(EventType eventType) { this.eventType = eventType; }
 
-    public String getCoordinatorName() { return coordinatorName; }
-    public void setCoordinatorName(String coordinatorName) { this.coordinatorName = coordinatorName; }
+    public int getMinTeamSize() { return minTeamSize; }
+    public void setMinTeamSize(int minTeamSize) { this.minTeamSize = minTeamSize; }
 
-    public String getCoordinatorPhone() { return coordinatorPhone; }
-    public void setCoordinatorPhone(String coordinatorPhone) { this.coordinatorPhone = coordinatorPhone; }
+    public int getMaxTeamSize() { return maxTeamSize; }
+    public void setMaxTeamSize(int maxTeamSize) { this.maxTeamSize = maxTeamSize; }
+
+    public User getEventHead() { return eventHead; }
+    public void setEventHead(User eventHead) { this.eventHead = eventHead; }
+
+    public String getStaffCoordinatorName() { return staffCoordinatorName; }
+    public void setStaffCoordinatorName(String name) { this.staffCoordinatorName = name; }
+    public int getPrice() { return price; }
+    public void setPrice(int price) { this.price = price; }
 
     public boolean isOpen() { return isOpen; }
     public void setOpen(boolean open) { isOpen = open; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
+
+    public List<Round> getRounds() { return rounds; }
+    public void setRounds(List<Round> rounds) { this.rounds = rounds; }
 }

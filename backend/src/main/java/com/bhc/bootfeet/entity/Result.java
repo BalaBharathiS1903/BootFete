@@ -15,11 +15,11 @@ public class Result {
     @JoinColumn(name = "attempt_id", nullable = false, unique = true)
     private Attempt attempt;
 
-    @ManyToOne(fetch = FetchType.EAGER, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "test_id", nullable = false)
     private ExamTest test;
 
-    @ManyToOne(fetch = FetchType.EAGER, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "student_id", nullable = false)
     private Student student;
 
@@ -38,8 +38,8 @@ public class Result {
     @Column(name = "unanswered_count", nullable = false)
     private int unansweredCount;
 
-    @Column(nullable = false)
-    private boolean passed;
+    // Null while written answers await an administrator decision.
+    private Boolean passed;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
@@ -76,8 +76,8 @@ public class Result {
     public int getUnansweredCount() { return unansweredCount; }
     public void setUnansweredCount(int unansweredCount) { this.unansweredCount = unansweredCount; }
 
-    public boolean isPassed() { return passed; }
-    public void setPassed(boolean passed) { this.passed = passed; }
+    public Boolean isPassed() { return passed; }
+    public void setPassed(Boolean passed) { this.passed = passed; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
 }

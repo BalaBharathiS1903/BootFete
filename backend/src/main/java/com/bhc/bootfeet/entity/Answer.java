@@ -20,15 +20,24 @@ public class Answer {
     @JoinColumn(name = "attempt_id", nullable = false)
     private Attempt attempt;
 
-    @ManyToOne(fetch = FetchType.EAGER, optional = false)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "question_id", nullable = false)
     private Question question;
 
     @Column(name = "selected_option", length = 5)
     private String selectedOption;
 
+    @Column(name = "answer_text", columnDefinition = "TEXT")
+    private String answerText;
+
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
+
+    @Column(name = "manual_correct")
+    private Boolean manualCorrect;
+
+    public Boolean getManualCorrect() { return manualCorrect; }
+    public void setManualCorrect(Boolean value) { manualCorrect = value; }
 
     @PrePersist
     @PreUpdate
@@ -47,6 +56,9 @@ public class Answer {
 
     public String getSelectedOption() { return selectedOption; }
     public void setSelectedOption(String selectedOption) { this.selectedOption = selectedOption; }
+
+    public String getAnswerText() { return answerText; }
+    public void setAnswerText(String answerText) { this.answerText = answerText; }
 
     public LocalDateTime getUpdatedAt() { return updatedAt; }
 }

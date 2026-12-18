@@ -1,20 +1,24 @@
-# Dependencies & build outputs
-node_modules/
-frontend/dist/
-backend/target/
-*.log
-
-# Environment & secrets
+# Environment files
 .env
+.env.*
+!.env.example
 backend/.env
+backend/.local-backups/
 frontend/.env
 
-# Runtime uploads
+# Build outputs & dependencies
+node_modules/
+backend/target/
+frontend/node_modules/
+frontend/dist/
+uploads/
 backend/uploads/
 
 # IDE & OS
 .idea/
-.vscode/
 *.iml
+*.log
 .DS_Store
 Thumbs.db
+
+heads.private.csv

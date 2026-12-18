@@ -1,85 +1,91 @@
 package com.bhc.bootfeet.controller;
 
 import com.bhc.bootfeet.dto.EventDto;
-import com.bhc.bootfeet.entity.Event;
-import com.bhc.bootfeet.repository.EventRepository;
-import com.bhc.bootfeet.repository.RegistrationEventRepository;
+import com.bhc.bootfeet.dto.VenueDto;
+import com.bhc.bootfeet.security.AuthenticatedUser;
+import com.bhc.bootfeet.service.EventScheduleService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api/admin/events")
+@RequestMapping("/api/admin")
 public class AdminEventController {
 
-    private final EventRepository eventRepository;
-    private final RegistrationEventRepository registrationEventRepository;
+    private final EventScheduleService eventScheduleService;
 
-    public AdminEventController(EventRepository eventRepository, RegistrationEventRepository registrationEventRepository) {
-        this.eventRepository = eventRepository;
-        this.registrationEventRepository = registrationEventRepository;
+    public AdminEventController(EventScheduleService eventScheduleService) {
+        this.eventScheduleService = eventScheduleService;
     }
 
-    @GetMapping
-    public List<EventDto> getAllEvents() {
-        return eventRepository.findAll().stream()
-                .map(EventDto::fromEntity)
-                .toList();
+    @GetMapping("/events")
+    public List<EventDto.EventView> getAllEvents() {
+        return eventScheduleService.listAllEvents();
     }
 
-    @PostMapping
+    @PostMapping("/events")
     @ResponseStatus(HttpStatus.CREATED)
-    public EventDto createEvent(@Valid @RequestBody EventDto dto) {
-        Event event = new Event();
-        applyDto(event, dto);
-        return EventDto.fromEntity(eventRepository.save(event));
+    public EventDto.EventSaveResult createEvent(
+            @AuthenticationPrincipal AuthenticatedUser admin,
+            @Valid @RequestBody EventDto.SaveEventRequest req) {
+        return eventScheduleService.createEvent(admin, req);
     }
 
-    @PutMapping("/{id}")
-    public EventDto updateEvent(@PathVariable Long id, @Valid @RequestBody EventDto dto) {
-        Event event = eventRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found"));
-        applyDto(event, dto);
-        return EventDto.fromEntity(eventRepository.save(event));
+    @PutMapping("/events/{id}")
+    public EventDto.EventSaveResult updateEvent(
+            @AuthenticationPrincipal AuthenticatedUser admin,
+            @PathVariable Long id,
+            @Valid @RequestBody EventDto.SaveEventRequest req) {
+        return eventScheduleService.updateEvent(admin, id, req);
     }
 
-    @PatchMapping("/{id}/toggle")
-    public EventDto toggleEventStatus(@PathVariable Long id) {
-        Event event = eventRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found"));
-        event.setOpen(!event.isOpen());
-        return EventDto.fromEntity(eventRepository.save(event));
+    @PatchMapping("/events/{id}/toggle")
+    public EventDto.EventView toggleEventStatus(@AuthenticationPrincipal AuthenticatedUser admin, @PathVariable Long id) {
+        return eventScheduleService.toggleEventOpen(admin,id);
     }
 
-    @DeleteMapping("/{id}")
-    public Map<String, String> deleteEvent(@PathVariable Long id) {
-        Event event = eventRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found"));
-        if (registrationEventRepository.existsByEventId(id)) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Cannot delete event with existing registrations. Close it instead."
-            );
-        }
-        eventRepository.delete(event);
+    @DeleteMapping("/events/{id}")
+    public Map<String, String> deleteEvent(
+            @AuthenticationPrincipal AuthenticatedUser admin,
+            @PathVariable Long id) {
+        eventScheduleService.deleteEvent(admin, id);
         return Map.of("message", "Event deleted");
     }
 
-    private void applyDto(Event event, EventDto dto) {
-        event.setTitle(dto.title().trim());
-        event.setDescription(dto.description());
-        event.setCategoryColor(dto.categoryColor() != null ? dto.categoryColor() : "purple");
-        event.setEventDate(dto.eventDate());
-        event.setEventTime(dto.eventTime());
-        event.setVenue(dto.venue());
-        event.setMapLink(dto.mapLink());
-        event.setFee(dto.fee());
-        event.setCoordinatorName(dto.coordinatorName());
-        event.setCoordinatorPhone(dto.coordinatorPhone());
-        event.setOpen(dto.isOpen());
+    @GetMapping("/events/venue-warnings")
+    public List<EventDto.VenueConflictWarning> getVenueWarnings() {
+        return eventScheduleService.computeVenueConflictWarnings();
+    }
+
+    @GetMapping("/venues")
+    public List<VenueDto.VenueResponse> listVenues() {
+        return eventScheduleService.listVenues();
+    }
+
+    @PostMapping("/venues")
+    @ResponseStatus(HttpStatus.CREATED)
+    public VenueDto.VenueResponse createVenue(@Valid @RequestBody VenueDto.VenueRequest req) {
+        return eventScheduleService.createVenue(req);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired private com.bhc.bootfeet.service.AuditService audit;
+
+    @org.springframework.transaction.annotation.Transactional
+    @PutMapping("/venues/{id}")
+    public VenueDto.VenueResponse updateVenue(@AuthenticationPrincipal AuthenticatedUser actor,@PathVariable Long id, @Valid @RequestBody VenueDto.VenueRequest req) {
+        audit.log(actor.userId(),actor.role(),"VENUE_EDITED","VENUE",id.toString(),req.name());
+        return eventScheduleService.updateVenue(id, req);
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    @DeleteMapping("/venues/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteVenue(@AuthenticationPrincipal AuthenticatedUser actor,@PathVariable Long id) {
+        eventScheduleService.deleteVenue(id);
+        audit.log(actor.userId(),actor.role(),"VENUE_DELETED","VENUE",id.toString(),"Removed unused venue");
     }
 }

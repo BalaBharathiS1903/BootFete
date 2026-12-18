@@ -1,26 +1,21 @@
 import { Navigate } from 'react-router-dom';
-import { clearAuthSession, getRoleHomePath, getStoredToken, getStoredUser } from '../../api/client';
+import { getRoleHomePath, getStoredToken, getStoredUser } from '../../api/client';
+import { NotAuthorisedState } from '../ui';
 
-export default function ProtectedRoute({
-  children,
-  allowedRoles = ['ADMIN'],
-  allowMustChangePassword = false
-}) {
+export default function ProtectedRoute({ requiredRole = undefined, allowedRoles = undefined, children }) {
   const token = getStoredToken();
   const user = getStoredUser();
+  const role = user?.role;
 
-  if (!token || !user?.role || !user?.userId) {
-    clearAuthSession();
-    return <Navigate to={allowedRoles?.includes('ADMIN') ? '/admin/login' : '/login'} replace />;
+  if (!token) {
+    return <Navigate to={requiredRole === 'ADMIN' ? '/admin/login' : '/login'} replace />;
   }
 
-  if (user?.mustChangePassword && !allowMustChangePassword) {
-    return <Navigate to="/change-password" replace />;
+  const permitted = allowedRoles || (requiredRole ? [requiredRole] : null);
+  if (permitted && !permitted.includes(role)) {
+    return <NotAuthorisedState homePath={getRoleHomePath(role)} />;
   }
 
-  if (allowedRoles?.length && user?.role && !allowedRoles.includes(user.role)) {
-    return <Navigate to={getRoleHomePath(user.role)} replace />;
-  }
 
   return children;
 }
