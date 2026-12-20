@@ -2,11 +2,8 @@ import { createPortal } from 'react-dom';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import client from '../../api/client';
 
-export function Crest() {
-  return <span className="relative inline-grid w-10 h-10 shrink-0 place-items-center rounded-full bg-white align-middle">
-    <img src="/assets/crest.jpg" alt="" className="w-5 h-7 object-contain" />
-    <span className="absolute inset-0 rounded-full border-2 border-slate-200 border-t-amber-500 border-r-blue-900 motion-safe:animate-spin" />
-  </span>;
+function Crest() {
+  return <img src="/assets/crest.jpg" alt="" width="20" height="28" className="shrink-0 object-contain" />;
 }
 
 const timers = new WeakMap();
@@ -15,7 +12,12 @@ const listeners = new Set();
 let failure = '';
 const notify = () => listeners.forEach(fn => fn());
 const subscribe = fn => { listeners.add(fn); return () => listeners.delete(fn); };
-const snapshot = () => pending.values().next().value || '';
+const snapshot = () => {
+  for (const message of pending.values()) {
+    if (message !== 'Loading') return message;
+  }
+  return pending.size ? 'Loading' : '';
+};
 function begin(message) {
   const timer = setTimeout(() => {
     failure = 'This is taking too long. Check your connection and try again.';
@@ -31,8 +33,10 @@ function finish(timer) {
   notify();
 }
 client.interceptors.request.use(config => {
-  const login = config.url.includes('/auth/');
-  timers.set(config,begin(login ? 'Checking access…' : 'Working…'));
+  // Reads and forms with their own pending controls can stay interactive.
+  const background = config.method === 'get' || config.url === '/api/public/registrations/history'
+    || config.url === '/api/auth/otp' || config.url === '/api/auth/login' || config.url === '/api/admin/auth/login';
+  timers.set(config, begin(background ? 'Loading' : 'Working…'));
   return config;
 });
 client.interceptors.response.use(res => {
@@ -44,12 +48,23 @@ client.interceptors.response.use(res => {
   return Promise.reject(err);
 });
 
-export function FullScreenLoader({ message = 'Loading BOOTFETE…' }) {
-  useEffect(() => {
-    const timer = begin(message);
-    return () => finish(timer);
-  }, [message]);
-  return null;
+export function LoadingState({ message = 'Loading BOOTFETE…' }) {
+  return (
+    <div role="status" className="w-full space-y-4 rounded-card border border-slate-200 bg-surface p-5">
+      <div className="flex items-center gap-3 text-sm font-semibold text-ink-secondary">
+        <Crest />{message}
+      </div>
+      <div aria-hidden="true" className="space-y-3 motion-safe:animate-pulse">
+        <div className="h-3 w-2/5 rounded-full bg-slate-200" />
+        <div className="h-3 rounded-full bg-slate-100" />
+        <div className="h-3 w-4/5 rounded-full bg-slate-100" />
+      </div>
+    </div>
+  );
+}
+
+export function FullScreenLoader() {
+  return <div className="mx-auto max-w-5xl px-4 py-8"><LoadingState /></div>;
 }
 
 export default function RequestProgress() {
@@ -62,7 +77,10 @@ export default function RequestProgress() {
     return () => clearTimeout(delay);
   }, [message]);
   return createPortal(<>
-    {show && message && <div role="status" className="fixed inset-0 z-[9999] grid place-items-center bg-slate-950/40 backdrop-blur-sm">
+    {show && message === 'Loading' && <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 z-[9999] h-0.5 bg-slate-200">
+      <div className="request-progress h-full bg-obsidian" />
+    </div>}
+    {show && message && message !== 'Loading' && <div role="status" className="fixed inset-0 z-[9999] grid place-items-center bg-slate-950/40 backdrop-blur-sm">
       <div className="rounded-full bg-white shadow-xl flex items-center gap-3 p-3 pr-6 text-sm font-semibold"><Crest />{message}</div>
     </div>}
     {error && <div role="alert" className="fixed bottom-5 inset-x-4 mx-auto max-w-md z-[10000] bg-white shadow-xl p-4 rounded-xl text-red-900">

@@ -11,7 +11,7 @@ export function Field({ id = undefined, label, required = undefined, hint = unde
       )}
       {children}
       {hint && !error && <p className="mt-1 text-[11px] text-[#5E6B80]">{hint}</p>}
-      {error && <p className="mt-1 text-[11px] font-medium text-[#991B1B]">{error}</p>}
+      {error && <p id={id ? `${id}-error` : undefined} role="alert" className="mt-1 text-xs font-medium text-[#991B1B]">{error}</p>}
     </div>
   );
 }

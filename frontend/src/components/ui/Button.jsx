@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+
 const VARIANTS = {
   primary:
     'bg-[#363D4E] text-white border border-transparent hover:bg-[#252B38] shadow-xs',
@@ -26,14 +28,17 @@ export default function Button({
   variant = 'primary',
   size = 'md',
   type = 'button',
+  to = undefined,
   className = '',
   children,
   ...props
 }) {
+  const classes = `inline-flex items-center justify-center gap-1.5 rounded-full font-semibold transition duration-150 motion-safe:enabled:active:scale-[0.97] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-obsidian focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed ${VARIANTS[variant] || VARIANTS.primary} ${SIZES[size] || SIZES.md} ${className}`;
+  if (to) return <Link to={to} className={classes} {...props}>{children}</Link>;
   return (
     <button
       type={type === "submit" || type === "reset" ? type : "button"}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-full font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#363D4E]/45 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed ${VARIANTS[variant] || VARIANTS.primary} ${SIZES[size] || SIZES.md} ${className}`}
+      className={classes}
       {...props}
     >
       {children}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import {
   CheckCircle2,
   Clock,
@@ -18,6 +18,7 @@ import { DEPARTMENTS, YEARS, formatTime12 } from '../data/eventConfig';
 import {
   BoardCard,
   Button,
+  ErrorState,
   Field,
   Input,
   LoadingState,
@@ -43,6 +44,8 @@ export default function RegisterPage() {
   const [existing,setExisting] = useState([]);
   const [events, setEvents] = useState([]);
   const [loadingEvents, setLoadingEvents] = useState(true);
+  const [eventsFailed, setEventsFailed] = useState(false);
+  const [eventRetry, setEventRetry] = useState(0);
 
   const [form, setForm] = useState({
     name: '',
@@ -87,10 +90,14 @@ export default function RegisterPage() {
   const [copiedUrl, setCopiedUrl] = useState(false);
 
   useEffect(() => {
+    let active = true;
+    setLoadingEvents(true);
+    setEventsFailed(false);
     const preselect = searchParams.get('event');
     Promise.all([client.get('/api/public/events'), getStoredUser()?.role==='STUDENT'
       ? client.get('/api/student/dashboard').then(res=>res.data.activeSlots || []) : Promise.resolve([])])
       .then(([res,slots]) => {
+        if (!active) return;
         setExisting(slots);
         const list = Array.isArray(res.data) ? res.data.filter(ev => ev.isOpen) : [];
         setEvents(list);
@@ -101,9 +108,10 @@ export default function RegisterPage() {
           if (match && !selectionError([],match,slots)) setSelectedEventIds([match.id]);
         }
       })
-      .catch(() => setError('Unable to load open events right now.'))
-      .finally(() => setLoadingEvents(false));
-  }, [searchParams]);
+      .catch(() => { if (active) setEventsFailed(true); })
+      .finally(() => { if (active) setLoadingEvents(false); });
+    return () => { active = false; };
+  }, [searchParams, eventRetry]);
 
   const selectedEvents = useMemo(
     () => events.filter((e) => selectedEventIds.includes(e.id)),
@@ -229,11 +237,9 @@ export default function RegisterPage() {
                   <Button size="sm" onClick={copyTeamUrl}>
                     <Copy className="w-3.5 h-3.5" /> {copiedUrl ? 'Copied!' : 'Copy Link'}
                   </Button>
-                  <Link to={result.teamPagePath}>
-                    <Button variant="secondary" size="sm">
-                      Open Team Page <ExternalLink className="w-3.5 h-3.5" />
-                    </Button>
-                  </Link>
+                  <Button to={result.teamPagePath} variant="secondary" size="sm">
+                    Open Team Page <ExternalLink className="w-3.5 h-3.5" />
+                  </Button>
                 </div>
               </div>
             )}
@@ -262,9 +268,7 @@ export default function RegisterPage() {
             </div>
 
             <div className="flex flex-wrap gap-3 pt-2">
-              <Link to="/status">
-                <Button>Track Approval Status</Button>
-              </Link>
+              <Button to="/status">Track Approval Status</Button>
               <Button
                 variant="secondary"
                 onClick={() => {
@@ -298,9 +302,7 @@ export default function RegisterPage() {
               Select up to 2 non-overlapping events. All rounds across every team member are verified atomically.
             </p>
           </div>
-          <Link to="/schedule">
-            <Button variant="secondary">Compare Round Schedule</Button>
-          </Link>
+          <Button to="/schedule" variant="secondary">Compare Round Schedule</Button>
         </SurfaceCard>
 
         <ToastBanner tone="error" message={error} onClose={() => setError('')} />
@@ -308,7 +310,7 @@ export default function RegisterPage() {
         <form onSubmit={handleSubmit} className="space-y-6">
           <SurfaceCard className="p-6 sm:p-8 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="font-display font-bold text-lg text-[#1E2432]">
+              <h2 aria-live="polite" className="font-display font-bold text-lg text-[#1E2432]">
                 1. Choose Events ({selectedEventIds.length}/2 Selected)
               </h2>
               <TagChip tone="info">Max 2 Events</TagChip>
@@ -316,6 +318,11 @@ export default function RegisterPage() {
 
             {loadingEvents ? (
               <LoadingState message="Loading available events..." />
+            ) : eventsFailed ? (
+              <ErrorState title="Couldn’t load events" message="Check your connection and try again. Your details will stay here."
+                onRetry={() => setEventRetry(n => n + 1)} />
+            ) : events.length === 0 ? (
+              <p role="status">No events are open for registration right now. Please check back later.</p>
             ) : (
               <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
                 {events.map((ev) => {
@@ -326,6 +333,7 @@ export default function RegisterPage() {
                       key={ev.id}
                       type="button"
                       disabled={Boolean(problem)}
+                      aria-pressed={active}
                       onClick={() => toggleEvent(ev.id)}
                       className={`disabled:cursor-not-allowed disabled:bg-slate-100 text-left p-4 rounded-[18px] border transition-all flex gap-3 ${
                         active
@@ -386,6 +394,7 @@ export default function RegisterPage() {
               <Field id="reg-name" label="Full Name" required>
                 <Input
                   id="reg-name"
+                  autoComplete="name"
                   required
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
@@ -405,6 +414,7 @@ export default function RegisterPage() {
               <Field id="reg-email" label="Email Address" required>
                 <Input
                   id="reg-email"
+                  autoComplete="email"
                   type="email"
                   required
                   value={form.email}
@@ -415,6 +425,8 @@ export default function RegisterPage() {
               <Field id="reg-phone" label="Mobile Number" required>
                 <Input
                   id="reg-phone"
+                  type="tel"
+                  autoComplete="tel"
                   required
                   value={form.phone}
                   onChange={(e) => setForm({ ...form, phone: e.target.value })}
@@ -540,6 +552,7 @@ export default function RegisterPage() {
                       <Input
                         required
                         aria-label={`Member ${idx + 2} phone`}
+                        type="tel"
                         value={m.phone}
                         onChange={(e) => updateMember(idx, 'phone', e.target.value)}
                         placeholder="Phone *"
@@ -596,7 +609,8 @@ export default function RegisterPage() {
             <p className="text-xs text-[#525E72]">
               Your User ID arrives by email after Event Head confirmation.
             </p>
-            <Button type="submit" size="lg" disabled={submitting || !formsReady}>
+            <Button type="submit" size="lg" aria-busy={submitting}
+              disabled={submitting || loadingEvents || eventsFailed || !selectedEvents.length || !formsReady}>
               {submitting ? <>Submitting registration…</> : 'Submit registration'}
             </Button>
           </div>

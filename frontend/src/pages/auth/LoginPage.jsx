@@ -10,24 +10,38 @@ export default function LoginPage({admin = false}) {
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [otp, setOtp] = useState('');
-  const [notice,setNotice] = useState('');
+  const [notice, setNotice] = useState('');
+  const [pending, setPending] = useState('');
+  const [error, setError] = useState('');
+  const [showCodeHint, setShowCodeHint] = useState(false);
+  const loading = Boolean(pending);
+  const codeError = showCodeHint && otp.length < 6 ? 'Enter all six digits from your email.' : '';
+  const focusCode = () => document.getElementById('login-otp')?.focus();
+
   const send = async () => {
-    setLoading(true);
+    if (loading || !username.trim()) return;
+    setPending('Sending code…');
+    setShowCodeHint(false);
     setError('');
     try {
       const {data} = await client.post('/api/auth/otp',{username:username.trim()});
-      setNotice(data.message);
+      setNotice(data.message || 'Check your email for the six-digit code.');
+      focusCode();
       setOtp('');
     } catch (err) { setError(formatApiError(err)); }
-    finally { setLoading(false); }
+    finally { setPending(''); }
   };
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!otp) return send();
-    setLoading(true);
+    if (loading) return;
+    if (!otp && !notice) return send();
+    if (otp.length < 6) {
+      setShowCodeHint(true);
+      focusCode();
+      return;
+    }
+    setPending('Verifying code…');
     setError('');
     try {
       const res = await client.post(admin ? '/api/admin/auth/login' : '/api/auth/login', {
@@ -41,7 +55,7 @@ export default function LoginPage({admin = false}) {
     } catch (err) {
       setError(formatApiError(err, 'Invalid or expired code.'));
     } finally {
-      setLoading(false);
+      setPending('');
     }
   };
 
@@ -106,34 +120,51 @@ export default function LoginPage({admin = false}) {
                   id="login-username"
                   required
                   autoComplete="username"
+                  pattern=".*\S.*"
+                  title="Enter your email address or User ID."
+                  readOnly={loading}
+                  autoCapitalize="none"
+                  spellCheck={false}
                   value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  onChange={(e) => {
+                    setUsername(e.target.value);
+                    setNotice('');
+                    setError('');
+                    setShowCodeHint(false);
+                    setOtp('');
+                  }}
                   placeholder="e.g. arunkumar_2027"
                   className="pl-10"
                 />
               </div>
             </Field>
 
-            <Field id="login-otp" label="One-time code">
+            <Field id="login-otp" label="One-time code" error={codeError}>
               <div className="relative">
                 <Lock className="w-4 h-4 text-[#5E6B80] absolute left-3.5 top-3.5" />
                 <Input
                   id="login-otp"
-                  type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength={6}
+                  type="text" inputMode="numeric"
+                  readOnly={loading}
+                  aria-invalid={Boolean(codeError)}
+                  aria-describedby={codeError ? 'login-otp-error' : undefined}
                   autoComplete="one-time-code"
                   value={otp}
-                  onChange={(e) => setOtp(e.target.value.replace(/[^0-9]/g,''))}
+                  onChange={(e) => {
+                    setOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    setError('');
+                  }}
                   placeholder="6-digit OTP"
                   className="pl-10"
                 />
               </div>
             </Field>
 
-            <Button type="submit" size="lg" disabled={loading} className="w-full">
-              <KeyRound className="w-4 h-4" /> {otp ? 'Verify & sign in' : notice ? 'Resend OTP' : 'Send OTP'}
+            <Button type="submit" size="lg" disabled={loading} aria-busy={loading} className="w-full">
+              <KeyRound className="w-4 h-4" /> {pending || (otp || notice ? 'Verify & sign in' : 'Send OTP')}
             </Button>
             {notice && <p role="status" className="text-sm text-slate-700">{notice}</p>}
-            {(otp || !notice) && <button type="button" className="font-semibold text-sm underline" disabled={loading || !username.trim()} onClick={send}>Resend OTP</button>}
+            {(otp || notice) && <button type="button" className="min-h-11 font-semibold text-sm underline disabled:opacity-50" disabled={loading || !username.trim()} onClick={send}>Resend OTP</button>}
           </form>
 
           <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-between text-xs text-[#525E72]">

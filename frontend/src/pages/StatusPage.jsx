@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { Award, Clock, MapPin, Search, ShieldCheck } from 'lucide-react';
 import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
@@ -27,7 +26,9 @@ export default function StatusPage() {
 
   const handleLookup = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setLoading(true);
+    setRecords(null);
     setError('');
     try {
       const res = await client.post('/api/public/registrations/history', {
@@ -57,11 +58,17 @@ export default function StatusPage() {
             </p>
           </div>
 
-          <form onSubmit={handleLookup} className="grid sm:grid-cols-3 gap-3 items-end">
+          <form
+            onSubmit={handleLookup}
+            onChange={() => { setRecords(null); setError(''); }}
+            className="grid sm:grid-cols-3 gap-3 items-end"
+          >
             <Field id="status-email" label="Registered Email" required>
               <Input
                 id="status-email"
                 type="email"
+                autoComplete="email"
+                readOnly={loading}
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -71,6 +78,9 @@ export default function StatusPage() {
             <Field id="status-roll" label="Roll / Register No" required>
               <Input
                 id="status-roll"
+                readOnly={loading}
+                pattern=".*\S.*"
+                title="Enter your roll or register number."
                 required
                 value={registerNo}
                 onChange={(e) => setRegisterNo(e.target.value)}
@@ -78,7 +88,7 @@ export default function StatusPage() {
                 className="font-mono uppercase"
               />
             </Field>
-            <Button type="submit" size="lg" disabled={loading}>
+            <Button type="submit" size="lg" disabled={loading} aria-busy={loading}>
               <Search className="w-4 h-4" /> {loading ? 'Searching...' : 'Check Status'}
             </Button>
           </form>
@@ -96,9 +106,7 @@ export default function StatusPage() {
                 title="No Matching Registrations"
                 description="No records matched that email and roll number combination."
                 action={
-                  <Link to="/register">
-                    <Button>Register Now</Button>
-                  </Link>
+                  <Button to="/register">Register Now</Button>
                 }
               />
             ) : (
@@ -142,9 +150,7 @@ export default function StatusPage() {
                             <strong className="font-mono">{r.portalUsername || 'Check confirmation email'}</strong>
                           </span>
                         </div>
-                        <Link to="/login">
-                          <Button size="xs" variant="primary">Go to Test Portal →</Button>
-                        </Link>
+                        <Button to="/login" size="xs" variant="primary">Go to Test Portal →</Button>
                       </div>
                     )}
 
