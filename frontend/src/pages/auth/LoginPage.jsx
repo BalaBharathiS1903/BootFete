@@ -1,4 +1,4 @@
-﻿import { useState } from 'react';
+﻿import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { KeyRound, Lock, ShieldCheck, User } from 'lucide-react';
 import Navbar from '../../components/common/Navbar';
@@ -8,6 +8,11 @@ import { Button, Field, Input, SurfaceCard, TagChip, ToastBanner } from '../../c
 
 export default function LoginPage({admin = false}) {
   const navigate = useNavigate();
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const [username, setUsername] = useState('');
   const [otp, setOtp] = useState('');
   const [notice, setNotice] = useState('');
@@ -26,7 +31,7 @@ export default function LoginPage({admin = false}) {
     try {
       const {data} = await client.post('/api/auth/otp',{username:username.trim()});
       setNotice(data.message || 'Check your email for the six-digit code.');
-      focusCode();
+      if (active.current) focusCode();
       setOtp('');
     } catch (err) { setError(formatApiError(err)); }
     finally { setPending(''); }
@@ -51,7 +56,7 @@ export default function LoginPage({admin = false}) {
       const data = res.data;
       saveAuthSession(data);
 
-      navigate(getRoleHomePath(data.role));
+      if (active.current) navigate(getRoleHomePath(data.role));
     } catch (err) {
       setError(formatApiError(err, 'Invalid or expired code.'));
     } finally {
