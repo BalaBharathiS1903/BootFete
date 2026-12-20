@@ -1,9 +1,8 @@
-import { FullScreenLoader } from '../common/Busy';
 import { Link } from 'react-router-dom';
 import { AlertCircle, Inbox, ShieldOff } from 'lucide-react';
 import Button from './Button';
 
-export const LoadingState = FullScreenLoader;
+export { LoadingState } from '../common/Busy';
 
 export function EmptyState({ icon: Icon = Inbox, title = 'Nothing here yet', description, action = undefined }) {
   return (

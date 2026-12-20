@@ -19,7 +19,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    html {
+    html, html.scroll-smooth {
       scroll-behavior: auto;
     }
   }
@@ -46,4 +46,38 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.ice-canvas > main :focus {
+  scroll-margin-top: 5rem;
+}
+
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid #3759bd;
+  outline-offset: 3px;
+}
+
+@media (max-width: 640px) {
+  :where(input, textarea, select):is(.text-sm, .text-xs) {
+    font-size: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes reveal-content {
+    from { opacity: 0.65; translate: 0 5px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+  .ice-canvas > main, .menu-panel, .feedback-banner {
+    animation: reveal-content 180ms ease-out;
+  }
+
+  @keyframes request-progress {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(250%); }
+  }
+  .request-progress {
+    width: 40%;
+    animation: request-progress 1.2s ease-in-out infinite;
+  }
 }

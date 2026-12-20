@@ -25,19 +25,18 @@ export default function ToastBanner({ tone = 'info', message, onClose = undefine
   return (
     <div
       role={tone === 'error' ? 'alert' : 'status'}
-      aria-live="polite"
-      className={`p-3.5 rounded-[16px] border text-xs font-medium flex items-start justify-between gap-3 ${cls} ${className}`}
+      className={`feedback-banner p-3.5 rounded-[16px] border text-xs font-medium flex items-start justify-between gap-3 ${cls} ${className}`}
     >
       <div className="flex items-start gap-2.5">
         <Icon className="w-4 h-4 shrink-0 mt-0.5" />
-        <span>{message}</span>
+        <span className="[overflow-wrap:anywhere]">{message}</span>
       </div>
       {onClose && (
         <button
           type="button"
           onClick={onClose}
           aria-label="Dismiss message"
-          className="p-0.5 rounded-full hover:bg-black/5 shrink-0"
+          className="-m-2.5 p-3 rounded-full hover:bg-black/5 shrink-0"
         >
           <X className="w-3.5 h-3.5" />
         </button>

@@ -1,6 +1,6 @@
 import RequestProgress, { FullScreenLoader } from './components/common/Busy';
-import { Suspense, lazy } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { Suspense, lazy, useLayoutEffect } from 'react';
+import { BrowserRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import ErrorBoundary from './components/common/ErrorBoundary';
 import ProtectedRoute from './components/admin/ProtectedRoute';
 import { NotAuthorisedState } from './components/ui';
@@ -42,12 +42,26 @@ const HeadAccess = lazy(() => import('./pages/admin/HeadAccess'));
 const HeadResults = lazy(()=>import('./pages/eventlead/HeadResults'));
 const Directory = lazy(() => import('./pages/admin/Directory'));
 
+function RouteScroll() {
+  const { pathname, hash } = useLocation();
+  const navigation = useNavigationType();
+  useLayoutEffect(() => {
+    if (hash) {
+      document.getElementById(hash.slice(1))?.scrollIntoView();
+    } else if (navigation === 'PUSH') {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+  }, [pathname, hash, navigation]);
+  return null;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
       <ErrorBoundary>
         <RequestProgress />
         <Suspense fallback={<FullScreenLoader />}>
+          <RouteScroll />
           <Routes>
             {/* Public Pages */}
             <Route path="/" element={<LandingPage />} />
