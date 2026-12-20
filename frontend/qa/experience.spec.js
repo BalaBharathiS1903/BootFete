@@ -43,6 +43,25 @@ test('sign-in focuses the code, validates it and accepts formatted paste', async
   await expect(page.getByRole('alert')).toHaveText('Code expired');
 });
 
+test('a late sign-in saves the session without overriding the next page', async ({ page }) => {
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/auth/login', async route => {
+    await wait;
+    return route.fulfill({ json: { token: 'test-session', role: 'STUDENT', userId: 1 } });
+  });
+  await page.goto('/login');
+  await page.locator('#login-username').fill('student');
+  await page.locator('#login-otp').fill('123456');
+  await page.getByRole('button', { name: 'Verify & sign in' }).click();
+  await expect(page.getByRole('button', { name: 'Verifying code…' })).toBeDisabled();
+  await page.locator('header').getByRole('link', { name: 'Check Status' }).click();
+  await expect(page.locator('#status-email')).toBeVisible();
+  release();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('bootfete_token'))).toBe('test-session');
+  await expect(page).toHaveURL(/\/status$/);
+});
+
 test('retry keeps entered details, selection unlocks submit at phone and desktop widths', async ({ page }) => {
   let failed = true;
   const event = { id: 1, title: 'Debugging', eventType: 'INDIVIDUAL', isOpen: true, rounds: [] };
