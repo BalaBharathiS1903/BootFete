@@ -1,3 +1,4 @@
+import EventWordmark from './EventWordmark';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer } from 'lucide-react';
@@ -54,7 +55,7 @@ export default function PrintReport({ title, sections }) {
           <Button onClick={() => window.print()}><Printer size={14} /> Print</Button>
           <span>Choose Save as PDF in the browser print dialog to download this report.</span>
         </nav>
-        <strong>BOOTFETE 2027 · Bishop Heber College</strong>
+        <strong><EventWordmark className="text-xl" /> · Bishop Heber College</strong>
         <h1 className="text-xl font-bold my-2">{preview.title}</h1>
         <p>{preview.date}</p>
         {preview.sections.map((section, i) => section.rows.length > 0 && <section key={i}>

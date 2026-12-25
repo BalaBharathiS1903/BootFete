@@ -1,3 +1,5 @@
+import EventWordmark from './EventWordmark';
+import { EVENT_NAME } from '../../data/brand.js';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Calendar, LogOut, Menu, Search, X } from 'lucide-react';
@@ -13,8 +15,9 @@ import client, { clearAuthSession, getStoredUser } from '../../api/client';
  */
 export default function PortalShell({
   roleLabel,
+  fixedNavigation = false,
   navItems,
-  subtitle = '20.01.2027 · BOOTFETE',
+  subtitle = `20.01.2027 · ${EVENT_NAME}`,
   searchQuery = undefined,
   onSearchChange = undefined,
   searchPlaceholder = 'Search entries, events, venues...',
@@ -40,17 +43,15 @@ export default function PortalShell({
   };
 
   return (
-    <div className="min-h-screen w-full ice-canvas flex flex-col lg:flex-row">
+    <div className={`w-full ice-canvas flex flex-col lg:flex-row ${fixedNavigation ? 'h-dvh overflow-hidden' : 'min-h-screen'}`}>
       {/* Desktop Sidebar Rail */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 shrink-0 bg-white border-r border-[#E2E8F0] p-6 justify-between min-h-screen">
+      <aside className={`hidden lg:flex lg:flex-col lg:w-64 shrink-0 bg-white border-r border-[#E2E8F0] p-6 justify-between ${fixedNavigation ? 'overflow-y-auto overscroll-contain' : 'min-h-screen'}`}>
           <div>
             <Link to="/" className="flex items-center gap-2.5 px-2">
               <BootfeetLogo className="w-9 h-12" />
               <div>
-                <div className="font-display font-extrabold text-base tracking-tight text-[#1E2432]">
-                  BOOTFETE
-                </div>
-                <div className="text-[11px] font-medium text-[#525E72]">2027 Workspace</div>
+                <EventWordmark className="text-xl text-ink" />
+                <div className="text-[11px] font-medium text-[#525E72]">Workspace</div>
               </div>
             </Link>
 
@@ -96,9 +97,9 @@ export default function PortalShell({
         </aside>
 
         {/* Main Workspace Surface */}
-        <div className="flex-1 flex flex-col min-w-0 bg-[#FFFFFF]/70">
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#FFFFFF]/70">
           {/* Top Bar */}
-          <header className="px-4 sm:px-7 py-4 border-b border-[#E2E8F0]/80 bg-white/85 backdrop-blur flex flex-wrap items-center justify-between gap-3">
+          <header className={`px-4 sm:px-7 py-4 border-b border-[#E2E8F0]/80 flex flex-wrap items-center justify-between gap-3 ${fixedNavigation ? 'sticky top-0 z-30 shrink-0 bg-white' : 'bg-white/85 backdrop-blur'}`}>
             <div className="flex items-center gap-3 flex-1 min-w-0">
               <button
                 type="button"
@@ -159,7 +160,7 @@ export default function PortalShell({
 
           {/* Mobile Drawer */}
           {mobileOpen && (
-            <div className="lg:hidden bg-white border-b border-[#E2E8F0] px-4 py-3 space-y-1">
+            <div className={`lg:hidden bg-white border-b border-[#E2E8F0] px-4 py-3 space-y-1 ${fixedNavigation ? 'min-h-0 overflow-y-auto overscroll-contain' : ''}`}>
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const active = item.exact
@@ -189,8 +190,10 @@ export default function PortalShell({
           )}
 
           {/* Workspace Page Body */}
-          {user?.userId && <PushPreference userId={user.userId} />}
-          <main className="flex-1 w-full p-4 sm:p-6 lg:p-8">{children}</main>
+          <main className={`flex-1 w-full ${fixedNavigation ? 'min-h-0 overflow-y-auto' : ''}`}>
+            {user?.userId && <PushPreference userId={user.userId} />}
+            <div className="p-4 sm:p-6 lg:p-8">{children}</div>
+          </main>
         </div>
     </div>
   );

@@ -17,6 +17,8 @@ public interface StudentEventRepository extends JpaRepository<StudentEvent, Long
     Optional<StudentEvent> lockForExam(@Param("student") Long student, @Param("event") Long event);
 
 
+    long countByCheckedInTrueAndStatus(RegistrationStatus status);
+
     Optional<StudentEvent> findByStudentIdAndEventId(Long studentId, Long eventId);
 
     @EntityGraph(attributePaths = {"student", "event", "team", "registration"})

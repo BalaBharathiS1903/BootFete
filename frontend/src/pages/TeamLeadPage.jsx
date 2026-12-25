@@ -4,7 +4,7 @@ import { Calendar, CheckCircle2, Clock, MapPin, MessageSquare, Users } from 'luc
 import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
 import client, { formatApiError } from '../api/client';
-import { formatTime12 } from '../data/eventConfig';
+import { roundLabel, formatTime12 } from '../data/eventConfig';
 import {
   BoardCard,
   Button,
@@ -64,7 +64,7 @@ export default function TeamLeadPage() {
               </div>
             </SurfaceCard>
 
-            <WellColumn icon={Users} title="Squad Roster" count={team.members?.length || 0}>
+            <WellColumn icon={Users} title="Event team roster" count={team.members?.length || 0}>
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {(team.members || []).map((m) => (
                   <BoardCard key={m.studentId} accent={m.isLeader ? 'obsidian' : 'info'}>
@@ -95,7 +95,7 @@ export default function TeamLeadPage() {
                   <div className="space-y-2.5 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <span className="font-display font-bold text-base text-[#1E2432]">{r.eventTitle} · ₹{r.price ?? 150}</span>
+                        <span className="font-display font-bold text-base text-[#1E2432]">{r.eventTitle}</span>
                         <span className="ml-2 font-mono text-[#525E72]">{r.registrationCode}</span>
                       </div>
                       <div className="flex items-center gap-2">
@@ -107,7 +107,7 @@ export default function TeamLeadPage() {
                     <div className="flex flex-wrap gap-2">
                       {(r.rounds || []).map((rd) => (
                         <TagChip key={rd.id}>
-                          <strong>{rd.roundType}</strong>
+                          <strong>{roundLabel(rd.roundType)}</strong>
                           <Clock className="w-3 h-3" /> {formatTime12(rd.startTime)}–{formatTime12(rd.endTime)}
                           <MapPin className="w-3 h-3" /> {rd.venueName}
                         </TagChip>

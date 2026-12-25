@@ -1,3 +1,4 @@
+import { EVENT_NAME } from '../../data/brand.js';
 import { useEffect, useState } from 'react';
 import { disablePush, enablePush, pushKey } from '../../api/firebase';
 
@@ -9,7 +10,7 @@ export default function PushPreference({ userId }) {
 
   useEffect(() => {
     let active = true;
-    const showNotice = () => setNotice('You have a new BOOTFETE message.');
+    const showNotice = () => setNotice(`You have a new ${EVENT_NAME} message.`);
     window.addEventListener('bootfete-notice', showNotice);
     pushKey().then(async value => {
       if (!value || !active) return;

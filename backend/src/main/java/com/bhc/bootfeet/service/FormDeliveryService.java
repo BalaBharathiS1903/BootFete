@@ -35,29 +35,28 @@ public class FormDeliveryService {
         transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
-    // Each event commits independently. A failed registration rolls back its receipt.
+    // All receipts commit with the registration, or roll back with it.
     public Optional<RegisterBatchResponse> register(String delivery, RegisterRequest request) {
-        if (delivery == null) {
-            return Optional.of(validation.validateAndRegister(request, RegistrationSource.GOOGLE_FORM, null));
-        }
-        Long eventId = request.eventIds().get(0);
+        var eventIds = request.eventIds().stream().distinct().sorted().toList();
         String hash = fingerprint(request);
-        try {
-            return transaction.execute(status -> {
+        return transaction.execute(status -> {
+            // Serialize by delivery even if two different event lists have no overlap.
+            try {
+                jdbc.update("INSERT INTO form_delivery_keys (delivery_id,payload_hash) VALUES (?,?)", delivery, hash);
+            } catch (DuplicateKeyException duplicate) {
+                String previous = jdbc.queryForObject(
+                        "SELECT payload_hash FROM form_delivery_keys WHERE delivery_id=?", String.class, delivery);
+                if (!hash.equals(previous)) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Delivery ID reused with different data");
+                }
+                return Optional.empty();
+            }
+            for (Long eventId : eventIds) {
                 jdbc.update("INSERT INTO form_delivery_receipts (delivery_id,event_id,payload_hash) VALUES (?,?,?)",
                         delivery, eventId, hash);
-                return Optional.of(validation.validateAndRegister(request, RegistrationSource.GOOGLE_FORM, null));
-            });
-        } catch (DuplicateKeyException duplicate) {
-            var hashes = jdbc.queryForList(
-                    "SELECT payload_hash FROM form_delivery_receipts WHERE delivery_id=? AND event_id=?",
-                    String.class, delivery, eventId);
-            if (hashes.isEmpty()) throw duplicate;
-            if (!hash.equals(hashes.get(0))) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "Delivery ID reused with different data");
             }
-            return Optional.empty();
-        }
+            return Optional.of(validation.validateAndRegister(request, RegistrationSource.GOOGLE_FORM, null));
+        });
     }
 
     private String fingerprint(RegisterRequest request) {

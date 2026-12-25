@@ -1,10 +1,12 @@
+import EventWordmark from '../components/common/EventWordmark';
+import { EVENT_NAME } from '../data/brand.js';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Clock, MapPin, Search, Users } from 'lucide-react';
 import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
 import client, { formatApiError } from '../api/client';
-import { formatTime12, getEventVisual } from '../data/eventConfig';
+import { roundLabel, formatTime12, getEventVisual } from '../data/eventConfig';
 import { Button, EmptyState, ErrorState, LoadingState, TagChip } from '../components/ui';
 
 export default function EventsPage() {
@@ -22,7 +24,7 @@ export default function EventsPage() {
       const res = await client.get('/api/public/events');
       setEvents(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
-      setError(formatApiError(err, 'Unable to load BOOTFETE events.'));
+      setError(formatApiError(err, `Unable to load ${EVENT_NAME} events.`));
     } finally {
       setLoading(false);
     }
@@ -56,7 +58,7 @@ export default function EventsPage() {
               Events Directory
             </span>
             <h1 className="font-display font-extrabold text-3xl text-[#1E2432] mt-2">
-              BOOTFETE 2027 Competitions
+              <EventWordmark /> Competitions
             </h1>
             <p className="text-xs sm:text-sm text-[#525E72] mt-1">
               Click any event to inspect round timings, venues, team limits, and event contacts.
@@ -148,7 +150,7 @@ export default function EventsPage() {
                           {ev.title}
                         </h2>
                       </Link>
-                      <span className="inline-flex rounded-full bg-white/80 border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-800">₹{ev.price ?? 150}</span>
+                      <span className="inline-flex rounded-full bg-white/80 border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-800">₹150 per participant · all events</span>
                 <p className="text-xs text-[#525E72] leading-relaxed">{ev.description}</p>
 
                       <div className="space-y-2 pt-1">
@@ -159,7 +161,7 @@ export default function EventsPage() {
                           >
                             <div className="w-1 rounded-full bg-[#363D4E] shrink-0" aria-hidden="true" />
                             <div>
-                              <div className="font-bold text-[#1E2432]">{r.roundType}</div>
+                              <div className="font-bold text-[#1E2432]">{roundLabel(r.roundType)}</div>
                               <div className="text-[11px] text-[#525E72] flex items-center gap-2 mt-0.5">
                                 <span className="inline-flex items-center gap-1">
                                   <Clock className="w-3 h-3" /> {formatTime12(r.startTime)}–{formatTime12(r.endTime)}

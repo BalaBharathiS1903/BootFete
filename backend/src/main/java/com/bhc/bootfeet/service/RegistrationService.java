@@ -1,6 +1,7 @@
 package com.bhc.bootfeet.service;
 
 import com.bhc.bootfeet.dto.RegistrationDto;
+import com.bhc.bootfeet.dto.EventDto;
 import com.bhc.bootfeet.entity.*;
 import com.bhc.bootfeet.repository.*;
 import com.bhc.bootfeet.security.AuthenticatedUser;
@@ -53,6 +54,10 @@ public class RegistrationService {
         return validationService.validateAndRegister(req, source, actor);
     }
 
+    public List<RegistrationDto.RegisterBatchResponse> registerDepartment(RegistrationDto.DepartmentRequest request) {
+        return validationService.registerDepartment(request);
+    }
+
     public RegistrationDto.RegisterBatchResponse registerFromEventLead(
             AuthenticatedUser principal,
             RegistrationDto.RegisterRequest req) {
@@ -64,7 +69,7 @@ public class RegistrationService {
     }
 
     @Transactional(readOnly = true)
-    public List<RegistrationDto.RegistrationView> lookupByEmailAndRegisterNo(String email, String registerNo) {
+    public List<RegistrationDto.PublicRegistration> lookupByEmailAndRegisterNo(String email, String registerNo) {
         if ((email == null || email.isBlank()) && (registerNo == null || registerNo.isBlank())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Email and roll/register number are required");
         }
@@ -76,7 +81,19 @@ public class RegistrationService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No student found matching those details"));
 
         return studentEventRepository.findByStudentIdOrderByCreatedAtDesc(student.getId()).stream()
-                .map(se -> mapper.toView(se.getRegistration()))
+                .map(link -> {
+                    Registration registration = link.getRegistration();
+                    Event event = registration.getEvent();
+                    Team team = registration.getTeam();
+                    User user = student.getUser();
+                    return new RegistrationDto.PublicRegistration(registration.getId(), registration.getRegistrationCode(),
+                            event.getId(), event.getTitle(), event.getPrice(), student.getName(), student.getRegisterNo(),
+                            team == null ? null : team.getTeamCode(), team == null ? null : team.getTeamName(), null,
+                            event.getRounds().stream().map(EventDto.RoundView::fromEntity).toList(),
+                            registration.getStatus(), registration.isNotifyStudent() ? registration.getRejectionReason() : null,
+                            link.isQualified(), link.isCheckedIn(),
+                            user == null || user.getUsername().startsWith("pending-") ? null : user.getUsername());
+                })
                 .toList();
     }
 
@@ -86,7 +103,7 @@ public class RegistrationService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Team page not found"));
 
         List<Registration> regs = registrationRepository.findByTeamIdOrderByCreatedAtDesc(team.getId());
-        List<RegistrationDto.PublicRegistration> regViews = regs.stream().map(mapper::toView)
+        List<RegistrationDto.PublicRegistration> regViews = mapper.views(regs).stream()
                 .map(RegistrationDto.PublicRegistration::from).toList();
         List<Long> regIds = regs.stream().map(Registration::getId).toList();
 

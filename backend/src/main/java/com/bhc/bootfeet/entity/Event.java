@@ -90,8 +90,17 @@ public class Event {
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 
-    public String getTitle() { return title; }
-    public void setTitle(String title) { this.title = title; }
+    @Column(length = 40)
+    private String nickname;
+
+    public String getNickname() { return nickname; }
+    public void setNickname(String nickname) { this.nickname = nickname; }
+    public String getBaseTitle() { return title; }
+    public String getTitle() { return nickname == null || nickname.isBlank() ? title : title + " - " + nickname; }
+    public void setTitle(String title) {
+        String suffix = " - " + nickname;
+        this.title = nickname != null && title.endsWith(suffix) ? title.substring(0, title.length() - suffix.length()).trim() : title;
+    }
 
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }

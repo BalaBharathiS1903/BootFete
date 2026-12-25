@@ -1,6 +1,6 @@
 # Local Postman verification
 
-Run the BOOTFETE collection only against a disposable loopback stack. It creates a synthetic Debugging registration and replays its delivery. Each Newman run supplies a different run ID. Leave Google Sheets unconfigured to test its expected configuration error. Use mock or disabled mail.
+Run the BOOTFETE collection only against a disposable loopback stack. It creates a synthetic Debugging - BUGQUEST registration and replays its delivery. Each Newman run supplies a different run ID. Leave Google Sheets unconfigured to test its expected configuration error. Use mock or disabled mail.
 
 Install the runner from the repository root with `npm install --prefix backend/target/postman-runner --no-save --ignore-scripts --no-audit --no-fund newman@6`. A Maven clean removes this local installation.
 

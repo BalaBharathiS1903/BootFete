@@ -1,11 +1,11 @@
 import RecordActions from '../../components/common/RecordActions';
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Building2, Clock, Edit3, MapPin, Plus, Power, Trash2 } from 'lucide-react';
+import { AlertTriangle, Building2, Edit3, Plus, Power, Trash2 } from 'lucide-react';
 import AdminLayout from '../../components/admin/AdminLayout';
 import client, { formatApiError } from '../../api/client';
-import { formatTime12, getEventVisual } from '../../data/eventConfig';
+import { EVENT_SHOWCASE, roundLabel, formatTime12 } from '../../data/eventConfig';
 import {
-  BoardCard,
+  BoardCard, DataTable,
   Button,
   Field,
   Input,
@@ -21,14 +21,22 @@ import {
 
 const emptyRound = (venueId) => ({
   roundType: 'PRELIMS',
-  roundDate: '2027-01-20',
-  startTime: '10:30',
-  endTime: '11:00',
+  roundDate: EVENT_SHOWCASE[0].rounds[0].roundDate,
+  startTime: EVENT_SHOWCASE[0].rounds[0].startTime,
+  endTime: EVENT_SHOWCASE[0].rounds[0].endTime,
   venueId: venueId || '',
 });
 
-export default function AdminEventsPage() {
+export default function AdminEventsPage({ schedule = false }) {
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('');
+  const [details, setDetails] = useState(null);
   const [events, setEvents] = useState([]);
+  const state = ev => ev.completedAt ? 'Completed' : ev.isOpen ? 'Open' : 'Closed';
+  const rounds = (ev, render) => ev.rounds.length ? ev.rounds.map(r =>
+    <div key={r.id} className="whitespace-nowrap py-1">{render(r)}<small>{roundLabel(r.roundType)}</small></div>) : '—';
+  const visible = events.filter(ev => (!status || state(ev) === status) &&
+    [ev.title, ev.information?.category, ...ev.rounds.map(r => r.venueName)].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const [venues, setVenues] = useState([]);
   const [warnings, setWarnings] = useState([]);
   const [leads, setLeads] = useState([]);
@@ -46,7 +54,7 @@ export default function AdminEventsPage() {
     eventType: 'INDIVIDUAL',
     minTeamSize: 1,
     maxTeamSize: 1,
-    isOpen: true, published:true, information:{originalUrl:""},
+    isOpen: true, published:true, information:{},
     eventHeadUserId: '',
     staffCoordinatorName: 'To be confirmed', price:'150',
     rounds: [],
@@ -94,7 +102,7 @@ export default function AdminEventsPage() {
       eventType: 'INDIVIDUAL',
       minTeamSize: 1,
       maxTeamSize: 1,
-      isOpen: true, published:true, information:{originalUrl:""},
+      isOpen: true, published:true, information:{},
       eventHeadUserId: '',
       staffCoordinatorName: 'To be confirmed', price:'150',
       rounds: [emptyRound(venues[0]?.id)],
@@ -115,7 +123,7 @@ export default function AdminEventsPage() {
       maxTeamSize: ev.maxTeamSize,
       isOpen: ev.isOpen,
       eventHeadUserId: ev.eventHead?.id ? String(ev.eventHead.id) : '',
-      staffCoordinatorName: ev.staffCoordinatorName || 'To be confirmed', price:String(ev.price ?? 150),
+      staffCoordinatorName: ev.staffCoordinatorName || 'To be confirmed', price:'150',
       rounds: (ev.rounds || []).map((r) => ({
         roundType: r.roundType,
         roundDate: r.roundDate,
@@ -161,13 +169,15 @@ export default function AdminEventsPage() {
     }
   };
 
-  const toggleOpen = async (id) => {
+  const toggleOpen = async ({ id, title, isOpen }) => {
+    if (saving || !confirm((isOpen ? 'Close' : 'Open') + ' registration for ' + title + '?')) return;
+    setSaving(true);
     try {
       await client.patch(`/api/admin/events/${id}/toggle`);
       await loadAll();
     } catch (err) {
       setError(formatApiError(err, 'Toggle failed'));
-    }
+    } finally { setSaving(false); }
   };
 
   const removeEvent = async (ev) => {
@@ -202,14 +212,14 @@ export default function AdminEventsPage() {
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="font-display font-extrabold text-2xl text-[#1E2432]">Events, Rounds &amp; Venues</h1>
+            <h1 className="font-display font-extrabold text-2xl text-[#1E2432]">{schedule ? 'Event Schedule' : 'Manage Events'}</h1>
             <p className="text-xs text-[#525E72]">
-              Configure events, team sizes, Prelims/Finals rounds, event heads and prices, and monitor venue double-bookings.
+              Review rounds, venues and active registrations.
             </p>
           </div>
-          <Button onClick={openCreate}>
-            <Plus className="w-4 h-4" /> + Add Event
-          </Button>
+          {!schedule && <Button onClick={openCreate}>
+            <Plus className="w-4 h-4" /> Add Event
+          </Button>}
         </div>
 
         <ToastBanner tone="success" message={toast} onClose={() => setToast('')} />
@@ -225,73 +235,48 @@ export default function AdminEventsPage() {
           </WellColumn>
         )}
 
+        <div className="flex flex-wrap gap-3">
+          <Input type="search" aria-label="Search events" className="max-w-sm" placeholder="Event, category or venue" value={query} onChange={e => setQuery(e.target.value)}/>
+          <Select className="max-w-48" aria-label="Event status" value={status} onChange={e => setStatus(e.target.value)}>
+            <option value="">All statuses</option><option>Open</option><option>Closed</option><option>Completed</option>
+          </Select>
+        </div>
         {loading ? (
           <LoadingState message="Loading events & venue matrix..." />
         ) : (
-          <div className="grid md:grid-cols-2 gap-4">
-            {events.map((ev) => {
-              const art = getEventVisual(ev.title);
-              return (
-                <BoardCard key={ev.id} accent={ev.isOpen ? 'obsidian' : 'danger'}>
-                  <div className="space-y-3 text-xs">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-3">
-                        <img
-                          src={art.image}
-                          alt={art.alt}
-                          loading="lazy"
-                          className="w-14 h-12 rounded-[12px] object-cover border border-[#E2E8F0] shrink-0"
-                        />
-                        <div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <h2 className="font-display font-bold text-base text-[#1E2432]">{ev.title} · ₹{ev.price}</h2>
-                            {!ev.published && <TagChip>Unpublished</TagChip>}
-                            {ev.information?.review && <TagChip tone="warning">Source review needed</TagChip>}
-                            <TagChip>{ev.eventType} ({ev.minTeamSize}-{ev.maxTeamSize})</TagChip>
-                            <TagChip tone={ev.isOpen ? 'success' : 'danger'}>
-                              {ev.completedAt ? 'Completed' : ev.isOpen ? 'Open' : 'Closed'}
-                            </TagChip>
-                          </div>
-                          <p className="text-[#525E72] mt-1">{ev.description}</p>
-                        </div>
-                      </div>
-                      <div className="flex gap-1 shrink-0">
-                        <Button size="xs" variant="secondary" disabled={!!ev.completedAt} onClick={() => openEdit(ev)} aria-label={`Edit ${ev.title}`}>
-                          <Edit3 className="w-3.5 h-3.5" /> Edit Event
-                        </Button>
-                        <Button size="xs" variant="subtle" disabled={!!ev.completedAt} onClick={() => toggleOpen(ev.id)} aria-label={`Toggle ${ev.title}`}>
-                          <Power className="w-3.5 h-3.5" />
-                        </Button>
-                        <Button size="xs" variant="danger" disabled={!!ev.completedAt} onClick={() => removeEvent(ev)} aria-label={`Delete ${ev.title}`}>
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      {(ev.rounds || []).map((r) => (
-                        <div key={r.id} className="p-2.5 rounded-[12px] bg-[#F4F7FC] border border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-bold text-[#1E2432]">{r.roundType} · {r.roundDate}</span>
-                          <span className="flex items-center gap-2 text-[#525E72]">
-                            <Clock className="w-3 h-3" /> {formatTime12(r.startTime)}–{formatTime12(r.endTime)}
-                            <MapPin className="w-3 h-3" /> {r.venueName}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="flex flex-wrap gap-3 text-[11px] text-[#525E72] pt-1 border-t border-[#E2E8F0]">
-                      <span>Event Head: <strong className="text-[#1E2432]">{ev.eventHead?.fullName || 'To be confirmed'}</strong></span>
-                      <span>Coordinator: <strong className="text-[#1E2432]">{ev.staffCoordinatorName || 'To be confirmed'}</strong></span>
-                    </div>
-                  </div>
-                </BoardCard>
-              );
-            })}
-          </div>
+          <DataTable key={query + status} rows={visible} emptyMessage="No matching events." columns={[
+            { key:'title', label:'Event name', render:ev => <div className="min-w-36"><strong>{ev.title}</strong>
+              <small>{ev.eventType} · {ev.minTeamSize}–{ev.maxTeamSize}</small>
+              {ev.information?.review && <TagChip tone="warning">Source review needed</TagChip>}</div> },
+            { key:'category', label:'Category', render:ev => ev.information?.category || '—' },
+            { key:'date', label:'Date', render:ev => rounds(ev,r => r.roundDate) },
+            { key:'time', label:'Time', render:ev => rounds(ev,r => formatTime12(r.startTime) + ' – ' + formatTime12(r.endTime)) },
+            { key:'venue', label:'Venue', render:ev => rounds(ev,r => r.venueName) },
+            { key:'activeRegistrationCount', label:'Active entries' },
+            { key:'status', label:'Status', render:ev => <div className="space-y-1">
+              <TagChip tone={ev.isOpen ? 'success' : 'neutral'}>{state(ev)}</TagChip>
+              {!ev.published && <TagChip>Unpublished</TagChip>}</div> },
+            { key:'actions', label:'Actions', render:ev => <div className="flex gap-1">
+              <Button size="xs" variant="secondary" onClick={() => setDetails(ev)}>View</Button>
+              {!schedule && <>
+                <Button size="xs" variant="subtle" disabled={!!ev.completedAt} onClick={() => openEdit(ev)} aria-label={'Edit ' + ev.title}><Edit3 size={15}/></Button>
+                <Button size="xs" variant="secondary" disabled={!!ev.completedAt || saving} onClick={() => toggleOpen(ev)}
+                  aria-label={'Toggle ' + ev.title} title={ev.isOpen ? 'Close registration' : 'Open registration'}><Power size={15}/></Button>
+                <Button size="xs" variant="danger" disabled={!!ev.completedAt} onClick={() => removeEvent(ev)} aria-label={'Delete ' + ev.title}><Trash2 size={15}/></Button>
+              </>}
+            </div> },
+          ]}/>
         )}
+        {details && <Modal open title={details.title} onClose={() => setDetails(null)}>
+          <div className="space-y-4 text-sm">
+            <p>{details.description}</p>
+            <p>Event head · {details.eventHead?.fullName || 'To be confirmed'}</p>
+            <p>Staff coordinator · {details.staffCoordinatorName}</p>
+            {details.rounds.map(r => <p key={r.id}>{roundLabel(r.roundType)} · {r.roundDate} · {formatTime12(r.startTime)} – {formatTime12(r.endTime)} · {r.venueName}</p>)}
+          </div>
+        </Modal>}
 
-        <SurfaceCard className="p-6 space-y-4">
+        {!schedule && <SurfaceCard className="p-6 space-y-4">
           <h2 className="font-display font-bold text-lg text-[#1E2432] flex items-center gap-2">
             <Building2 className="w-4 h-4 text-[#363D4E]" /> Campus Venues ({venues.length})
           </h2>
@@ -300,7 +285,7 @@ export default function AdminEventsPage() {
               required
               value={newVenue.name}
               onChange={(e) => setNewVenue({ ...newVenue, name: e.target.value })}
-              placeholder="Venue Name (e.g. CS Lab 4) *"
+              placeholder="Venue Name (e.g. Lab) *"
               className="text-xs"
             />
             <Input
@@ -326,7 +311,7 @@ export default function AdminEventsPage() {
               </TagChip><RecordActions kind="venue" item={v} url={'/api/admin/venues/'+v.id} refresh={loadAll}/></div>
             ))}
           </div>
-        </SurfaceCard>
+        </SurfaceCard>}
       </div>
 
       <Modal
@@ -365,8 +350,8 @@ export default function AdminEventsPage() {
             <Field id="ev-coord" label="Staff coordinator name">
               <Input id="ev-coord" required maxLength={200} value={form.staffCoordinatorName} onChange={e=>setForm({...form,staffCoordinatorName:e.target.value})} />
             </Field>
-            <Field id="ev-price" label="Price (₹)">
-              <Input id="ev-price" type="number" min={0} step={1} required value={form.price} onChange={e=>setForm({...form,price:e.target.value})}/>
+            <Field id="ev-price" label="One-time fee per participant (₹)">
+              <Input id="ev-price" type="number" readOnly value={form.price}/>
             </Field>
           </div>
 
@@ -379,37 +364,37 @@ export default function AdminEventsPage() {
             <p>Display names do not grant account permissions. Enter one rule or member per line.</p>
             {Object.entries({category:'Category',
               contact:'Public contact details',eligibility:'Eligibility',instructions:'Participation instructions',
-              rules:'Rules and regulations',evaluation:'Evaluation criteria',submission:'Submission requirements',documentUrl:'Google Docs link',review:'Admin review notes (private)'})
+              rules:'Rules and regulations',evaluation:'Evaluation criteria',submission:'Submission requirements',review:'Admin review notes (private)'})
               .map(([key,label]) => {
                 if (key==='category') return <label key={key}>{label}<Select value={form.information?.category || 'Technical'}
                   onChange={e=>setForm({...form,information:{...form.information,category:e.target.value}})}>
                   <option>Technical</option><option>Non-Technical</option></Select></label>;
-                const Control = ['contact','documentUrl'].includes(key) ? Input : Textarea;
-                return <label className="block" key={key}>{label}<Control type={key==='documentUrl'?'url':'text'}
+                const Control = key==='contact' ? Input : Textarea;
+                return <label className="block" key={key}>{label}<Control
                   rows={key==='rules'?10:3} maxLength={key==='rules'?15000:3000} value={form.information?.[key] || ''}
                   onChange={e => setForm({...form, information:{...form.information,[key]:e.target.value}})}/></label>;
               })}
-            {form.information?.originalUrl && <p className="break-all">Supplied URL · {form.information.originalUrl}</p>}
           </fieldset>
           <div className="space-y-2 border-t border-[#E2E8F0] pt-3">
             <div className="flex items-center justify-between">
-              <span className="font-bold text-sm text-[#1E2432]">Event Rounds (PRELIMS / FINALS)</span>
+              <span className="font-bold text-sm text-[#1E2432]">Event Rounds (Prelims / Mains)</span>
               <Button size="xs" variant="subtle" onClick={() => setForm({ ...form, rounds: [...form.rounds, emptyRound(venues[0]?.id)] })}>
                 + Add Round
               </Button>
             </div>
             {form.rounds.map((r, idx) => (
-              <div key={idx} className="grid sm:grid-cols-6 gap-2 p-2.5 rounded-[14px] bg-[#F4F7FC] border border-[#E2E8F0] items-center">
-                <Select
+              <div key={idx} className="grid sm:grid-cols-3 gap-2 p-2.5 rounded-[14px] bg-[#F4F7FC] border border-[#E2E8F0] items-center">
+                <Select aria-label="Round type"
                   value={r.roundType}
                   onChange={(e) => setForm({ ...form, rounds: form.rounds.map((x, i) => (i === idx ? { ...x, roundType: e.target.value } : x)) })}
                   className="!py-1.5 text-xs"
                 >
-                  <option value="PRELIMS">PRELIMS</option>
-                  <option value="FINALS">FINALS</option>
+                  <option value="PRELIMS">Prelims</option>
+                  <option value="FINALS">Mains</option>
+                  <option value="PRELIMS_MAINS">Prelims &amp; Mains</option>
                 </Select>
                 <Input
-                  type="date"
+                  aria-label="Round date" type="date"
                   required
                   value={r.roundDate}
                   onChange={(e) => setForm({ ...form, rounds: form.rounds.map((x, i) => (i === idx ? { ...x, roundDate: e.target.value } : x)) })}
@@ -418,20 +403,20 @@ export default function AdminEventsPage() {
                 <Input
                   type="time"
                   required
-                  value={r.startTime}
+                  aria-label="Start time" value={r.startTime}
                   onChange={(e) => setForm({ ...form, rounds: form.rounds.map((x, i) => (i === idx ? { ...x, startTime: e.target.value } : x)) })}
                   className="!py-1.5 text-xs"
                 />
                 <Input
                   type="time"
                   required
-                  value={r.endTime}
+                  aria-label="End time" value={r.endTime}
                   onChange={(e) => setForm({ ...form, rounds: form.rounds.map((x, i) => (i === idx ? { ...x, endTime: e.target.value } : x)) })}
                   className="!py-1.5 text-xs"
                 />
                 <Select
                   required
-                  value={r.venueId}
+                  aria-label="Venue" value={r.venueId}
                   onChange={(e) => setForm({ ...form, rounds: form.rounds.map((x, i) => (i === idx ? { ...x, venueId: e.target.value } : x)) })}
                   className="!py-1.5 text-xs"
                 >

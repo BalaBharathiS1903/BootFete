@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Calendar, Clock, MapPin, Sparkles, Utensils } from 'lucide-react';
 import client from '../../api/client';
-import { formatTime12 } from '../../data/eventConfig';
+import { roundLabel, formatTime12 } from '../../data/eventConfig';
 import { FadeUp } from '../common/MotionPrimitives';
 import { BoardCard, Button, Select, TagChip, WellColumn } from '../ui';
 
@@ -36,14 +36,14 @@ export default function ScheduleSection({ compact = false, schedule = undefined 
 
   const venues = Array.from(new Set(items.map((i) => i.venue)));
   const filtered = items.filter((item) => {
-    if (roundFilter !== 'ALL' && item.round !== roundFilter) return false;
+    if (roundFilter !== 'ALL' && item.round !== roundFilter && item.round !== 'PRELIMS_MAINS') return false;
     if (venueFilter !== 'ALL' && item.venue !== venueFilter) return false;
     return true;
   });
 
-  const morningPrelims = filtered.filter((i) => i.round === 'PRELIMS');
-  const earlyFinals = filtered.filter((i) => i.round === 'FINALS' && (i.startTime.startsWith('11') || i.startTime.startsWith('13') || i.startTime.startsWith('01')));
-  const afternoonFinals = filtered.filter((i) => i.round === 'FINALS' && !earlyFinals.includes(i));
+  const combined = filtered.filter(i => i.round === 'PRELIMS_MAINS');
+  const prelims = filtered.filter(i => i.round === 'PRELIMS');
+  const mains = filtered.filter(i => i.round === 'FINALS');
 
   const renderSlotCard = (item, accent) => (
     <BoardCard key={`${item.event}-${item.round}-${item.id}`} accent={accent} interactive>
@@ -56,7 +56,7 @@ export default function ScheduleSection({ compact = false, schedule = undefined 
           ) : (
             <span className="font-display font-bold text-sm text-[#1E2432]">{item.event}</span>
           )}
-          <TagChip tone={item.round === 'PRELIMS' ? 'info' : 'success'}>{item.round}</TagChip>
+          <TagChip tone={item.round === 'PRELIMS' ? 'info' : 'success'}>{roundLabel(item.round)}</TagChip>
         </div>
         <div className="flex items-center gap-1.5 text-[#1E2432] font-semibold">
           <Clock className="w-3.5 h-3.5 text-[#363D4E]" /> {item.timeRange}
@@ -93,7 +93,7 @@ export default function ScheduleSection({ compact = false, schedule = undefined 
                 variant={roundFilter === rf ? 'primary' : 'secondary'}
                 onClick={() => setRoundFilter(rf)}
               >
-                {rf === 'ALL' ? 'All Rounds' : rf}
+                {rf === 'ALL' ? 'All Rounds' : roundLabel(rf)}
               </Button>
             ))}
             <Select
@@ -116,21 +116,20 @@ export default function ScheduleSection({ compact = false, schedule = undefined 
           <div className="font-bold flex items-center gap-2">
             <Utensils className="w-4 h-4" /> Lunch Break: {lunchBreak}
           </div>
-          <div>Morning Prelims conclude 12:30 PM · Stage &amp; Lab Finals resume 1:30 PM</div>
         </div>
 
         {/* 3 Frosted Column Wells mirroring the Reference Board */}
         <div className="grid lg:grid-cols-3 gap-4 items-start">
-          <WellColumn icon={Clock} title="Prelims Slots" count={morningPrelims.length}>
-            {morningPrelims.map((item) => renderSlotCard(item, 'info'))}
+          <WellColumn icon={Clock} title="Prelims &amp; Mains" count={combined.length}>
+            {combined.map((item) => renderSlotCard(item, 'info'))}
           </WellColumn>
 
-          <WellColumn icon={Sparkles} title="Midday &amp; Stage Finals" count={earlyFinals.length}>
-            {earlyFinals.map((item) => renderSlotCard(item, 'obsidian'))}
+          <WellColumn icon={Sparkles} title="Prelims" count={prelims.length}>
+            {prelims.map((item) => renderSlotCard(item, 'obsidian'))}
           </WellColumn>
 
-          <WellColumn icon={Calendar} title="Afternoon Finals" count={afternoonFinals.length}>
-            {afternoonFinals.map((item) => renderSlotCard(item, 'success'))}
+          <WellColumn icon={Calendar} title="Mains" count={mains.length}>
+            {mains.map((item) => renderSlotCard(item, 'success'))}
           </WellColumn>
         </div>
 

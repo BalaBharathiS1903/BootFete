@@ -38,7 +38,7 @@ flowchart TD
     Pending --> Student[Owner can edit or cancel before forwarding]
 ```
 
-Every member counts. Active registrations reserve prelims and finals. Two intervals on the same day conflict when each starts before the other ends. Adjacent rounds are allowed. Rejection and cancellation release the slot. Marketing also checks college and department. The team URL is a bearer link. Anyone who has it can read that workspace. Public history omits its token. Archiving a team revokes access.
+Every member counts. Active registrations reserve prelims and finals. Two intervals on the same day conflict when each starts before the other ends. Adjacent rounds are allowed. Rejection and cancellation release the slot. Marketing - ADSPARK also checks college and department. The team URL is a bearer link. Anyone who has it can read that workspace. Public history omits its token. Archiving a team revokes access.
 
 ## Review and confirmation
 
@@ -69,7 +69,7 @@ sequenceDiagram
     Person->>UI: User ID or registered email
     UI->>API: POST /api/auth/otp
     API->>DB: Resolve identity and lock account
-    opt Eligible and outside 60 second cooldown
+    opt Eligible and outside 30 second cooldown
         API->>DB: Store hash, expiry and reset failure count
         API-->>Mail: Dispatch after commit
         Mail-->>Person: Single-use six-digit code
@@ -89,7 +89,7 @@ sequenceDiagram
     end
 ```
 
-Pending students can authenticate by registered email before confirmation using an internal provisional identity. Event Head approval or an admin confirmation gives them a permanent User ID. Ordinary codes last five minutes. An invitation from Event Head Access lasts ten minutes. Resending replaces the previous code. Plain codes are confined to the verification request and delivery process.
+Pending students can authenticate by registered email before confirmation using an internal provisional identity. Event Head approval or an admin confirmation gives them a permanent User ID. Ordinary codes last five minutes. An invitation from Event Head Access lasts five minutes. Resending replaces the previous code. Plain codes are confined to the verification request and delivery process.
 
 ## Live and practice assessments
 

@@ -78,61 +78,54 @@ public class ImportService {
         if (deliveryId != null && !deliveryId.matches("[a-zA-Z0-9_-]{1,128}")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid delivery ID");
         }
-        int replayed = 0;
-        List<RegistrationDto.RegistrationView> created = new ArrayList<>();
         List<RegistrationDto.ConflictView> conflicts = new ArrayList<>();
-
-        for (String title : formReq.eventTitles()) {
-            String trimmedTitle = title == null ? "" : title.trim();
-            if (trimmedTitle.isEmpty()) continue;
-
-            Optional<Event> evOpt = eventRepository.findByTitleIgnoreCase(trimmedTitle);
-            if (evOpt.isEmpty()) {
-                conflicts.add(recordConflict(null, trimmedTitle, RegistrationSource.GOOGLE_FORM,
-                        formReq.name(), formReq.registerNo(), formReq.email(), formReq.phone(),
-                        formReq.department(), formReq.college(), formReq.year(),
-                        formReq.teamName(), formReq.members(),
-                        "Unknown event title: " + trimmedTitle));
-                continue;
-            }
-
-            Event ev = evOpt.get();
-            RegistrationDto.RegisterRequest regReq = new RegistrationDto.RegisterRequest(
-                    formReq.name(),
-                    formReq.registerNo(),
-                    formReq.college() != null && !formReq.college().isBlank() ? formReq.college() : "Bishop Heber College",
-                    formReq.department(),
-                    formReq.year(),
-                    formReq.email(),
-                    formReq.phone(),
-                    List.of(ev.getId()),
-                    formReq.teamName(),
-                    formReq.teamCode(),
-                    formReq.members(),
-                    false,
-                    null
-            );
-
-            try {
-                var result = deliveries.register(deliveryId, regReq);
-                if (result.isPresent()) created.addAll(result.get().registrations());
-                else replayed++;
-            } catch (ResponseStatusException ex) {
-                conflicts.add(recordConflict(ev, ev.getTitle(), RegistrationSource.GOOGLE_FORM,
-                        formReq.name(), formReq.registerNo(), formReq.email(), formReq.phone(),
-                        formReq.department(), formReq.college(), formReq.year(),
-                        formReq.teamName(), formReq.members(),
-                        ex.getReason() != null ? ex.getReason() : "Validation failed"));
-            }
-        }
-
+        checkedMembersJson(formReq.members());
+        var created = importRegistration(formReq, RegistrationSource.GOOGLE_FORM, deliveryId, conflicts);
         return Map.of(
                 "importedCount", created.size(),
-                "replayedCount", replayed,
+                "replayedCount", created.isEmpty() && conflicts.isEmpty() ? formReq.eventTitles().size() : 0,
                 "conflictCount", conflicts.size(),
                 "registrations", created,
                 "conflicts", conflicts
         );
+    }
+
+    // One form or spreadsheet row is one registration transaction, including mixed selections.
+    private List<RegistrationDto.RegistrationView> importRegistration(
+            GoogleFormRequest row, RegistrationSource source, String deliveryId,
+            List<RegistrationDto.ConflictView> conflicts) {
+        List<Event> events = new ArrayList<>();
+        for (String title : row.eventTitles()) {
+            var event = eventRepository.findByTitleIgnoreCase(title.trim());
+            if (event.isEmpty()) {
+                conflicts.add(recordConflict(null, title, source, row.name(), row.registerNo(), row.email(), row.phone(),
+                        row.department(), row.college(), row.year(), row.teamName(), row.members(),
+                        "Unknown event title: " + title));
+                return List.of();
+            }
+            events.add(event.get());
+        }
+        var request = new RegistrationDto.RegisterRequest(
+                row.name(), row.registerNo(),
+                row.college() == null || row.college().isBlank() ? "Bishop Heber College" : row.college(),
+                row.department(), row.year(), row.email(), row.phone(), events.stream().map(Event::getId).toList(),
+                row.teamName(), row.teamCode(), row.members(), false, null);
+        try {
+            if (deliveryId != null) {
+                return deliveries.register(deliveryId, request)
+                        .map(RegistrationDto.RegisterBatchResponse::registrations).orElse(List.of());
+            }
+            return validationService.validateAndRegister(request, source, null).registrations();
+        } catch (ResponseStatusException ex) {
+            for (Event event : events) {
+                boolean team = event.getEventType() == EventType.TEAM;
+                conflicts.add(recordConflict(event, event.getTitle(), source, row.name(), row.registerNo(),
+                        row.email(), row.phone(), row.department(), row.college(), row.year(),
+                        team ? row.teamName() : null, team ? row.members() : null,
+                        Objects.requireNonNullElse(ex.getReason(), "Validation failed")));
+            }
+            return List.of();
+        }
     }
 
     public Map<String, Object> importCsvUpload(MultipartFile file, boolean dryRun) {
@@ -190,9 +183,19 @@ public class ImportService {
     }
 
     Map<String, Object> processSheetValues(byte[] bytes, boolean dryRun) throws java.io.IOException {
-        var values = objectMapper.readTree(bytes).path("values");
+        var body = objectMapper.readTree(bytes);
+        var values = body == null ? com.fasterxml.jackson.databind.node.MissingNode.getInstance() : body.path("values");
         if (!values.isArray() || values.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Sheet has no rows");
-        List<List<String>> rows = objectMapper.convertValue(values, new TypeReference<>() {});
+        List<List<String>> rows = new ArrayList<>();
+        for (var row : values) {
+            if (!row.isArray()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid sheet row");
+            List<String> cells = new ArrayList<>();
+            for (var cell : row) {
+                if (cell.isContainerNode()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid sheet cell");
+                cells.add(cell.asText(""));
+            }
+            rows.add(cells);
+        }
         return importRows(rows, RegistrationSource.GOOGLE_FORM, dryRun);
     }
 
@@ -275,10 +278,47 @@ public class ImportService {
     }
 
     private Map<String, Object> importRows(List<List<String>> rows, RegistrationSource source, boolean dryRun) {
-        if (!dryRun) return processRows(rows.iterator(), source);
+        // Validate storage bounds for the entire file before the first per-row commit.
+        if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Missing header row");
+        var columns = columnsFor(rows.get(0));
+        for (int i = 1; i < rows.size(); i++) {
+            var row = rows.get(i);
+            for (var column : columns.entrySet()) {
+                if (column.getValue() >= row.size()) continue;
+                int max = switch (column.getKey()) {
+                    case "full name", "name", "student name" -> 120;
+                    case "register number", "register no", "roll number", "roll no" -> 40;
+                    case "college" -> 180;
+                    case "department" -> 100;
+                    case "year" -> 20;
+                    case "email", "email address", "team name" -> 150;
+                    case "phone number", "phone", "mobile" -> 25;
+                    case "events selected", "events", "event" -> 200;
+                    default -> Integer.MAX_VALUE;
+                };
+                if (row.get(column.getValue()).trim().length() > max) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "Row " + (i + 1) + ", " + column.getKey() + " exceeds " + max + " characters");
+                }
+            }
+            String members = getCol(row, columns, "team members", "members");
+            if (!members.isBlank()) {
+                List<RegistrationDto.MemberInput> parsed;
+                try {
+                    parsed = parseMembersColumn(members, getCol(row, columns, "college"),
+                            getCol(row, columns, "department"), getCol(row, columns, "year"));
+                } catch (IllegalArgumentException invalid) {
+                    // The normal row path records malformed member syntax as a conflict.
+                    continue;
+                }
+                checkedMembersJson(parsed);
+            }
+        }
+        var data = rows.subList(1, rows.size());
+        if (!dryRun) return processRows(data, columns, source);
         // Roll back the entire preview together so later rows see earlier registrations.
         return preview.execute(status -> {
-            var result = processRows(rows.iterator(), source);
+            var result = processRows(data, columns, source);
             status.setRollbackOnly();
             return Map.of("dryRun", true, "importedCount", 0,
                     "wouldImportCount", result.get("importedCount"), "conflictCount", result.get("conflictCount"),
@@ -286,12 +326,7 @@ public class ImportService {
         });
     }
 
-    private Map<String, Object> processRows(Iterator<List<String>> rows, RegistrationSource source) {
-        int imported = 0;
-        int conflictCount = 0;
-        List<RegistrationDto.ConflictView> conflicts = new ArrayList<>();
-        if (!rows.hasNext()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Missing header row");
-        List<String> headers = rows.next();
+    private Map<String, Integer> columnsFor(List<String> headers) {
         Map<String, Integer> colMap = new HashMap<>();
         for (int i = 0; i < headers.size(); i++) {
             String key = headers.get(i).replace("\uFEFF", "").trim().toLowerCase(Locale.ROOT);
@@ -305,9 +340,17 @@ public class ImportService {
                 List.of("phone number", "phone", "mobile"))) {
             if (Collections.disjoint(colMap.keySet(), group))
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Missing column: " + group.get(0));
+            if (group.stream().filter(colMap::containsKey).count() > 1)
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ambiguous column: " + group.get(0));
         }
-        while (rows.hasNext()) {
-            List<String> cols = rows.next();
+        return colMap;
+    }
+
+    private Map<String, Object> processRows(List<List<String>> rows, Map<String, Integer> colMap,
+                                             RegistrationSource source) {
+        int imported = 0;
+        List<RegistrationDto.ConflictView> conflicts = new ArrayList<>();
+        for (List<String> cols : rows) {
             if (cols.stream().allMatch(String::isBlank)) continue;
 
             String name = getCol(cols, colMap, "full name", "name", "student name");
@@ -325,7 +368,6 @@ public class ImportService {
                 conflicts.add(recordConflict(null, eventsRaw, source, name, regNo, email, phone,
                         dept, college, year, teamName, null,
                         "Missing required fields (name, roll/register number, email, or events)"));
-                conflictCount++;
                 continue;
             }
 
@@ -335,7 +377,6 @@ public class ImportService {
             } catch (IllegalArgumentException invalid) {
                 conflicts.add(recordConflict(null, eventsRaw, source, name, regNo, email, phone,
                         dept, college, year, teamName, null, invalid.getMessage()));
-                conflictCount++;
                 continue;
             }
             List<String> titles = Arrays.stream(eventsRaw.split(","))
@@ -343,50 +384,16 @@ public class ImportService {
                     .filter(s -> !s.isEmpty())
                     .toList();
 
-            for (String title : titles) {
-                Optional<Event> evOpt = eventRepository.findByTitleIgnoreCase(title);
-                if (evOpt.isEmpty()) {
-                    conflicts.add(recordConflict(null, title, source, name, regNo, email, phone,
-                            dept, college, year, teamName, extraMembers,
-                            "Unknown event title: " + title));
-                    conflictCount++;
-                    continue;
-                }
-
-                Event ev = evOpt.get();
-                RegistrationDto.RegisterRequest regReq = new RegistrationDto.RegisterRequest(
-                        name,
-                        regNo,
-                        college.isBlank() ? "Bishop Heber College" : college,
-                        dept.isBlank() ? "MCA" : dept,
-                        year.isBlank() ? "I MCA" : year,
-                        email,
-                        phone,
-                        List.of(ev.getId()),
-                        teamName,
-                        null,
-                        extraMembers,
-                        false,
-                        null
-                );
-
-                try {
-                    validationService.validateAndRegister(regReq, source, null);
-                    imported++;
-                } catch (ResponseStatusException rse) {
-                    conflicts.add(recordConflict(ev, ev.getTitle(), source, name, regNo, email, phone,
-                            dept, college, year, teamName, extraMembers,
-                            rse.getReason() != null ? rse.getReason() : "Validation error"));
-                    conflictCount++;
-                }
-            }
+            var row = new GoogleFormRequest(name, regNo, college, dept.isBlank() ? "MCA" : dept,
+                    year.isBlank() ? "I MCA" : year, email, phone, titles, teamName, null, extraMembers);
+            imported += importRegistration(row, source, null, conflicts).size();
         }
 
         return Map.of(
                 "importedCount", imported,
-                "conflictCount", conflictCount,
+                "conflictCount", conflicts.size(),
                 "imported", imported,
-                "conflictsCount", conflictCount,
+                "conflictsCount", conflicts.size(),
                 "conflicts", conflicts
         );
     }
@@ -411,13 +418,22 @@ public class ImportService {
         c.setConflictReason(reason);
         c.setStatus(ConflictStatus.OPEN);
         if (members != null && !members.isEmpty()) {
-            try {
-                c.setMembersJson(objectMapper.writeValueAsString(members));
-            } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
-                throw new IllegalStateException("Cannot store team members", ex);
-            }
+            c.setMembersJson(checkedMembersJson(members));
         }
         return mapper.toConflictView(conflictRepository.save(c));
+    }
+
+    private String checkedMembersJson(List<RegistrationDto.MemberInput> members) {
+        if (members == null || members.isEmpty()) return null;
+        try {
+            String json = objectMapper.writeValueAsString(members);
+            if (json.getBytes(StandardCharsets.UTF_8).length > 65535) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Team members exceed the database text limit");
+            }
+            return json;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw new IllegalStateException("Cannot store team members", ex);
+        }
     }
 
     private List<RegistrationDto.MemberInput> parseMembersColumn(String raw, String defCollege, String defDept, String defYear) {

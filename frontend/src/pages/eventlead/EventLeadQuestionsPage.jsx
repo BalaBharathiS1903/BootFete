@@ -196,7 +196,7 @@ export default function EventLeadQuestionsPage() {
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Debugging Round 1 Bank"
+                  placeholder="e.g. Round 1 Bank"
                   className="text-xs"
                 />
                 <Input

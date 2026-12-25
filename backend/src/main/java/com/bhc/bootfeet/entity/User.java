@@ -23,6 +23,14 @@ public class User {
     private LocalDateTime otpExpires;
     private LocalDateTime otpRequested;
     private int otpErrors;
+    private LocalDateTime otpLockedUntil;
+
+    public boolean locked(LocalDateTime now) {
+        return otpLockedUntil != null && now.isBefore(otpLockedUntil);
+    }
+    public boolean expired(LocalDateTime now) {
+        return otpExpires != null && !otpExpires.isAfter(now);
+    }
     private LocalDateTime loginMailAt;
     private String loginMailState;
 
@@ -33,13 +41,17 @@ public class User {
         return loginMailState;
     }
     public boolean canRequest(LocalDateTime now) {
-        return otpRequested == null || !otpRequested.plusSeconds(60).isAfter(now);
+        return !locked(now) && (otpRequested == null || !otpRequested.plusSeconds(30).isAfter(now));
     }
     public void issue(String hash, LocalDateTime now, int minutes) {
+        if (!canRequest(now)) throw new IllegalStateException("Code not available");
+        if (otpLockedUntil != null || otpRequested == null || !otpRequested.plusMinutes(15).isAfter(now)) {
+            otpErrors = 0;
+            otpLockedUntil = null;
+        }
         otpRequested = now;
         otpExpires = now.plusMinutes(minutes);
         otpHash = hash;
-        otpErrors = 0;
         loginMailState = "Sending";
     }
     public void delivered(String hash, boolean sent) {
@@ -51,7 +63,13 @@ public class User {
     public String validHash() {
         return otpExpires != null && otpExpires.isAfter(LocalDateTime.now()) && otpErrors < 5 ? otpHash : null;
     }
-    public void failedAttempt() { if (++otpErrors >= 5) clearCode(); }
+    public void failedAttempt() {
+        if (++otpErrors >= 5) {
+            otpLockedUntil = LocalDateTime.now().plusMinutes(15);
+            clearCode();
+        }
+    }
+    public void consumeCode() { clearCode(); otpErrors = 0; }
     public void clearCode() { otpHash = null; otpExpires = null; }
 
 

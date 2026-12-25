@@ -23,13 +23,13 @@ import {
   WellColumn,
 } from '../../components/ui';
 
-export default function AdminParticipantsPage() {
+export default function AdminParticipantsPage({ reports = false }) {
   const [dryRun, setDryRun] = useState(false);
   const [importing, setImporting] = useState(false);
   const [page,setPage] = useState(0);
   const [regs, setRegs] = useState([]);
   const [events, setEvents] = useState([]);
-  const [filters, setFilters] = useState({ query: '', eventId: '', status: '', source: '' });
+  const [filters, setFilters] = useState({ query: '', eventId: '', status: new URLSearchParams(window.location.search).get('status') === 'PENDING' ? 'PENDING' : '', source: '' });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
@@ -121,6 +121,7 @@ export default function AdminParticipantsPage() {
   };
 
   const toggleCheckIn = async (r) => {
+    if (!confirm((r.checkedIn ? 'Undo check-in for ' : 'Check in ') + (r.teamName || r.studentName) + ' at ' + r.eventTitle + '?')) return;
     try {
       await client.patch(`/api/admin/registrations/${r.id}/check-in`, { checkedIn: !r.checkedIn });
       await loadAll();
@@ -193,14 +194,15 @@ export default function AdminParticipantsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="font-display font-extrabold text-2xl text-[#1E2432]">
-              Registrations, Imports &amp; Overrides
+              {reports ? 'Reports' : 'Event Registrations'}
             </h1>
             <p className="text-xs text-[#525E72]">
-              Import CSV / Google Forms, enroll participants with audit-logged overrides, mark finalists, and record check-ins.
+              {reports ? 'Export registrations to Excel or print attendance for this page. Print results from Result Management.' :
+                'Import registrations, review entries and record attendance.'}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <label className="inline-flex items-center gap-2 text-xs">
+            {!reports && <><label className="inline-flex items-center gap-2 text-xs">
               <input type="checkbox" checked={dryRun} disabled={importing} onChange={(e) => setDryRun(e.target.checked)} />
               Preview only
             </label>
@@ -215,18 +217,19 @@ export default function AdminParticipantsPage() {
             <Button variant="secondary" size="sm" disabled={importing} onClick={() => importRegistrations(null)}>
               <RefreshCw className="w-3.5 h-3.5" /> {dryRun ? 'Preview Google Sheet' : 'Sync Google Sheet'}
             </Button>
+            </>}
             {!loading && <RosterReport registrations={regs} />}
             <Button disabled={loading} variant="secondary" size="sm" onClick={exportExcel}>
               <Download className="w-3.5 h-3.5" /> Excel
             </Button>
-            <Button size="sm" onClick={() => setShowEnroll(true)}>
+            {!reports && <Button size="sm" onClick={() => { setError(''); setShowEnroll(true); }}>
               <UserPlus className="w-3.5 h-3.5" /> Enroll / Override
-            </Button>
+            </Button>}
           </div>
         </div>
 
         <ToastBanner tone="success" message={toast} onClose={() => setToast('')} />
-        <ToastBanner tone="error" message={error} onClose={() => setError('')} />
+        {!showEnroll && <ToastBanner tone="error" message={error} onClose={() => setError('')} />}
 
         <SurfaceCard className="p-3.5 grid sm:grid-cols-4 gap-2.5">
           <Select
@@ -262,7 +265,7 @@ export default function AdminParticipantsPage() {
           <Button onClick={() => loadAll(true)}>Apply Filters ({regs.length})</Button>
         </SurfaceCard>
 
-        <div className="flex items-center gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-3 text-xs">
           <Button size="sm" disabled={loading || page===0} onClick={()=>loadAll(false,page-1)}>Previous</Button>
           Page {page+1} · Print includes this page. Excel includes all matches.
           <Button size="sm" disabled={loading || regs.length<50} onClick={()=>loadAll(false,page+1)}>Next</Button>
@@ -272,7 +275,12 @@ export default function AdminParticipantsPage() {
         ) : regs.length === 0 ? (
           <EmptyState title="No registrations matched" description="Adjust filters or import a sheet." />
         ) : (
-          <WellColumn icon={Users} title="Registrations" count={regs.length}>
+          reports ? <div className="admin-panel overflow-x-auto"><table className="text-left w-full">
+            <thead><tr>{['Code','Participant / team','Event','Registration','Check-in'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+            <tbody>{regs.map(r => <tr key={r.id}><td>{r.registrationCode}</td><td>{r.teamName || r.studentName}</td>
+              <td>{r.eventTitle}</td><td><StatusBadge status={r.status}/></td>
+              <td>{r.checkedInAt ? new Date(r.checkedInAt).toLocaleString() : '—'}</td></tr>)}</tbody>
+          </table></div> : <WellColumn icon={Users} title="Registrations" count={regs.length}>
             <div className="space-y-3">
               {regs.map((r) => (
                 <BoardCard
@@ -285,15 +293,20 @@ export default function AdminParticipantsPage() {
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-display font-bold text-sm text-[#1E2432]">{r.studentName}</span>
                           <span className="font-mono text-[#525E72]">{r.registerNo}</span>
-                          <TagChip tone="obsidian">{r.eventTitle} · ₹{r.price ?? 150}</TagChip>
+                          <TagChip tone="obsidian">{r.eventTitle}</TagChip>
                           <TagChip>{r.registrationCode}</TagChip>
                           {r.checkedIn && <TagChip tone="success">Checked In</TagChip>}
                         </div>
                         <div className="text-[#525E72] mt-0.5">
-                          {r.email} · {r.department} · #{r.source}
+                          {r.email} · {r.department}{r.shift && ' · ' + r.shift} · #{r.source}
                           {r.teamName ? ` · Team: ${r.teamName} (${r.teamMembers?.length || 1})` : ''}
                           {r.portalUsername ? ` · Login: ${r.portalUsername}` : ''}
                         </div>
+                        {r.eventDetails?.map((item, i) => (
+                          <p key={i} className="mt-1 whitespace-pre-wrap break-words text-sm">
+                            <strong>{item.name} · Event Details</strong> {item.details}
+                          </p>
+                        ))}
                       </div>
                       <StatusBadge status={r.status} />
                     </div>
@@ -396,6 +409,7 @@ export default function AdminParticipantsPage() {
           {enroll.overrideRules && (
             <Input required value={enroll.overrideReason} onChange={(e) => setEnroll({ ...enroll, overrideReason: e.target.value })} placeholder="Override justification *" className="text-xs" />
           )}
+          <ToastBanner tone="error" message={error} onClose={() => setError('')} />
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setShowEnroll(false)}>Cancel</Button>
             <Button type="submit">Enroll Participant</Button>

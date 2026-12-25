@@ -19,6 +19,7 @@
 
     <properties>
         <java.version>17</java.version>
+        <coverageArgLine/>
         <jjwt.version>0.12.6</jjwt.version>
         <poi.version>5.3.0</poi.version>
     </properties>
@@ -28,6 +29,12 @@
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
             <version>2.6.0</version>
+        </dependency>
+        <!-- Keep the admin asset path in OpenApiConfig in sync. Covered by MockMvc. -->
+        <dependency>
+            <groupId>org.webjars</groupId>
+            <artifactId>swagger-ui</artifactId>
+            <version>5.36.0</version>
         </dependency>
         <dependency>
             <groupId>com.google.auth</groupId>
@@ -137,7 +144,7 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <argLine>"-javaagent:${settings.localRepository}/net/bytebuddy/byte-buddy-agent/${byte-buddy.version}/byte-buddy-agent-${byte-buddy.version}.jar"</argLine>
+                    <argLine>@{coverageArgLine} "-javaagent:${settings.localRepository}/net/bytebuddy/byte-buddy-agent/${byte-buddy.version}/byte-buddy-agent-${byte-buddy.version}.jar"</argLine>
                 </configuration>
             </plugin>
             <plugin>
@@ -152,4 +159,44 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <profile>
+            <id>quality</id>
+            <build><plugins>
+                <plugin>
+                    <groupId>org.jacoco</groupId>
+                    <artifactId>jacoco-maven-plugin</artifactId>
+                    <version>0.8.16</version>
+                    <configuration><propertyName>coverageArgLine</propertyName></configuration>
+                    <executions>
+                        <execution><goals><goal>prepare-agent</goal></goals></execution>
+                        <execution><id>coverage</id><phase>verify</phase><goals><goal>report</goal></goals></execution>
+                    </executions>
+                </plugin>
+                <plugin>
+                    <groupId>com.github.spotbugs</groupId>
+                    <artifactId>spotbugs-maven-plugin</artifactId>
+                    <version>4.10.5.0</version>
+                    <configuration><xmlOutput>true</xmlOutput></configuration>
+                </plugin>
+            </plugins></build>
+        </profile>
+        <profile>
+            <id>sca</id>
+            <build><plugins>
+                <plugin>
+                    <groupId>org.owasp</groupId>
+                    <artifactId>dependency-check-maven</artifactId>
+                    <version>13.1.0</version>
+                    <configuration>
+                        <nvdApiKeyEnvironmentVariable>NVD_API_KEY</nvdApiKeyEnvironmentVariable>
+                        <formats><format>HTML</format><format>JSON</format></formats>
+                        <ossindexAnalyzerEnabled>false</ossindexAnalyzerEnabled>
+                        <centralAnalyzerEnabled>false</centralAnalyzerEnabled>
+                        <failBuildOnCVSS>7</failBuildOnCVSS>
+                    </configuration>
+                </plugin>
+            </plugins></build>
+        </profile>
+    </profiles>
 </project>

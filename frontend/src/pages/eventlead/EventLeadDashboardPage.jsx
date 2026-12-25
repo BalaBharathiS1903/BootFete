@@ -4,7 +4,7 @@ import { Award, Calendar, Clock, MapPin, ShieldCheck, UserCheck, Users } from 'l
 import Standings from '../../components/common/Standings';
 import EventLeadLayout from '../../components/role/EventLeadLayout';
 import client, { formatApiError } from '../../api/client';
-import { formatTime12 } from '../../data/eventConfig';
+import { roundLabel, formatTime12 } from '../../data/eventConfig';
 import {
   BoardCard,
   Button,
@@ -87,7 +87,7 @@ export default function EventLeadDashboardPage() {
                       <BoardCard key={r.id} accent={r.roundType === 'PRELIMS' ? 'info' : 'success'}>
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <div>
-                            <span className="font-bold text-[#1E2432]">{r.roundType}</span>
+                            <span className="font-bold text-[#1E2432]">{roundLabel(r.roundType)}</span>
                             <span className="ml-2 text-[#525E72]">{r.roundDate}</span>
                           </div>
                           <div className="flex flex-wrap items-center gap-3">
@@ -113,7 +113,7 @@ export default function EventLeadDashboardPage() {
                 <div className="lg:col-span-5">
                   <WellColumn icon={ShieldCheck} title="Event details">
                     <BoardCard><p className="text-sm">{ev.staffCoordinatorName} · Staff coordinator</p>
-                      <p className="font-semibold">₹{ev.price}</p></BoardCard>
+                      </BoardCard>
 
                     <div className="flex flex-wrap gap-2 pt-2">
                       <Link to="/event-lead/registrations">

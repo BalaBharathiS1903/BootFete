@@ -23,7 +23,10 @@ test('failed writes block submission and remain available for retry', async () =
   let attempts = 0;
   const queue = createAnswerQueue(async () => { if (!attempts++) throw Error('offline'); }, () => {}, assert.fail);
   queue.enqueue({questionId: 3});
+  assert.equal(queue.hasPending(), true);
   await assert.rejects(queue.flush(), /offline/);
+  assert.equal(queue.hasPending(), true);
   await queue.flush();
+  assert.equal(queue.hasPending(), false);
   assert.equal(attempts, 2);
 });

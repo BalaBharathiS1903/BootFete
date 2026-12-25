@@ -1,68 +1,42 @@
-﻿import { useLayoutEffect, useRef, useState } from 'react';
+import EventWordmark from '../../components/common/EventWordmark';
+import { EVENT_NAME } from '../../data/brand.js';
+import { useLayoutEffect, useRef } from 'react';
+import { ShieldCheck } from 'lucide-react';
+import { SurfaceCard, TagChip } from '../../components/ui';
 import { Link, useNavigate } from 'react-router-dom';
-import { KeyRound, Lock, ShieldCheck, User } from 'lucide-react';
+import client, { getRoleHomePath, saveAuthSession } from '../../api/client';
 import Navbar from '../../components/common/Navbar';
 import Footer from '../../components/common/Footer';
-import client, { formatApiError, getRoleHomePath, saveAuthSession } from '../../api/client';
-import { Button, Field, Input, SurfaceCard, TagChip, ToastBanner } from '../../components/ui';
+import { mountLogin } from '../../../otp-ui/dist/login.js';
+import './login.css';
 
-export default function LoginPage({admin = false}) {
+export default function LoginPage({ admin = false }) {
+  const host = useRef(null);
   const navigate = useNavigate();
-  const active = useRef(false);
+
+  // The v3 input needs React 19. Keep the rest of the portal on its existing React 18 root.
   useLayoutEffect(() => {
-    active.current = true;
-    return () => { active.current = false; };
-  }, []);
-  const [username, setUsername] = useState('');
-  const [otp, setOtp] = useState('');
-  const [notice, setNotice] = useState('');
-  const [pending, setPending] = useState('');
-  const [error, setError] = useState('');
-  const [showCodeHint, setShowCodeHint] = useState(false);
-  const loading = Boolean(pending);
-  const codeError = showCodeHint && otp.length < 6 ? 'Enter all six digits from your email.' : '';
-  const focusCode = () => document.getElementById('login-otp')?.focus();
-
-  const send = async () => {
-    if (loading || !username.trim()) return;
-    setPending('Sending code…');
-    setShowCodeHint(false);
-    setError('');
-    try {
-      const {data} = await client.post('/api/auth/otp',{username:username.trim()});
-      setNotice(data.message || 'Check your email for the six-digit code.');
-      if (active.current) focusCode();
-      setOtp('');
-    } catch (err) { setError(formatApiError(err)); }
-    finally { setPending(''); }
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (loading) return;
-    if (!otp && !notice) return send();
-    if (otp.length < 6) {
-      setShowCodeHint(true);
-      focusCode();
-      return;
-    }
-    setPending('Verifying code…');
-    setError('');
-    try {
-      const res = await client.post(admin ? '/api/admin/auth/login' : '/api/auth/login', {
-        username: username.trim(),
-        otp,
-      });
-      const data = res.data;
-      saveAuthSession(data);
-
-      if (active.current) navigate(getRoleHomePath(data.role));
-    } catch (err) {
-      setError(formatApiError(err, 'Invalid or expired code.'));
-    } finally {
-      setPending('');
-    }
-  };
+    const container = document.createElement('div');
+    host.current.append(container);
+    let active = true;
+    const unmount = mountLogin(container, {
+      send: identifier => identifier.includes('@')
+        ? client.post('/api/auth/send-otp', { email: identifier })
+        : client.post('/api/auth/otp', { username: identifier }),
+      async verify(identifier, otp) {
+        const { data } = identifier.includes('@')
+          ? await client.post('/api/auth/verify-otp', { email: identifier, otp })
+          : await client.post('/api/auth/login', { username: identifier, otp });
+        saveAuthSession(data);
+        if (active) navigate(getRoleHomePath(data.role));
+      },
+    });
+    return () => {
+      active = false;
+      container.remove();
+      queueMicrotask(unmount);
+    };
+  }, [navigate]);
 
   return (
     <div className="min-h-screen ice-canvas flex flex-col">
@@ -70,7 +44,7 @@ export default function LoginPage({admin = false}) {
       <main className="flex-1 w-full px-4 sm:px-8 lg:px-12 py-8 grid lg:grid-cols-12 gap-6 items-stretch">
         <section className="hidden lg:flex lg:col-span-7 rounded-[28px] bg-white/85 border border-white shadow-frame p-8 lg:p-10 flex-col justify-between gap-6">
           <div className="space-y-4">
-            <TagChip tone="info">BOOTFETE 2027 · Bishop Heber College</TagChip>
+            <TagChip tone="info"><EventWordmark className="text-base" /> · Bishop Heber College</TagChip>
             <h2 className="font-display font-extrabold text-3xl text-[#1E2432] tracking-tight">
               One Workspace for Students, Event Heads &amp; Admin.
             </h2>
@@ -81,7 +55,7 @@ export default function LoginPage({admin = false}) {
           <div className="rounded-[22px] overflow-hidden border border-[#E2E8F0] bg-[#F4F7FC] aspect-[16/9]">
             <img
               src="/assets/hero-bootfete.webp"
-              alt="BOOTFETE 2027 unified workspace overview"
+              alt={`${EVENT_NAME} unified workspace overview`}
               loading="lazy"
               className="w-full h-full object-cover"
             />
@@ -102,7 +76,7 @@ export default function LoginPage({admin = false}) {
           </div>
         </section>
 
-        <SurfaceCard className="lg:col-span-5 w-full p-8 sm:p-10 flex flex-col justify-center space-y-6 rounded-[28px] shadow-frame">
+        <SurfaceCard className="login-card lg:col-span-5 w-full min-w-0 p-6 sm:p-10 flex flex-col justify-center space-y-6 rounded-[28px] shadow-frame">
           <div>
             <TagChip tone="obsidian">
               <ShieldCheck className="w-3.5 h-3.5" /> Unified Portal Sign In
@@ -110,68 +84,8 @@ export default function LoginPage({admin = false}) {
             <h1 className="font-display font-extrabold text-2xl text-[#1E2432] mt-3">
               {admin ? 'Admin sign in' : 'Portal sign in'}
             </h1>
-            <p className="text-xs text-[#525E72] mt-1">
-              Enter your email or User ID. Already have a code? Enter it below to sign in.
-            </p>
           </div>
-
-          <ToastBanner tone="error" message={error} onClose={() => setError('')} />
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <Field id="login-username" label="Email or User ID" required>
-              <div className="relative">
-                <User className="w-4 h-4 text-[#5E6B80] absolute left-3.5 top-3.5" />
-                <Input
-                  id="login-username"
-                  required
-                  autoComplete="username"
-                  pattern=".*\S.*"
-                  title="Enter your email address or User ID."
-                  readOnly={loading}
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  value={username}
-                  onChange={(e) => {
-                    setUsername(e.target.value);
-                    setNotice('');
-                    setError('');
-                    setShowCodeHint(false);
-                    setOtp('');
-                  }}
-                  placeholder="e.g. arunkumar_2027"
-                  className="pl-10"
-                />
-              </div>
-            </Field>
-
-            <Field id="login-otp" label="One-time code" error={codeError}>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-[#5E6B80] absolute left-3.5 top-3.5" />
-                <Input
-                  id="login-otp"
-                  type="text" inputMode="numeric"
-                  readOnly={loading}
-                  aria-invalid={Boolean(codeError)}
-                  aria-describedby={codeError ? 'login-otp-error' : undefined}
-                  autoComplete="one-time-code"
-                  value={otp}
-                  onChange={(e) => {
-                    setOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
-                    setError('');
-                  }}
-                  placeholder="6-digit OTP"
-                  className="pl-10"
-                />
-              </div>
-            </Field>
-
-            <Button type="submit" size="lg" disabled={loading} aria-busy={loading} className="w-full">
-              <KeyRound className="w-4 h-4" /> {pending || (otp || notice ? 'Verify & sign in' : 'Send OTP')}
-            </Button>
-            {notice && <p role="status" className="text-sm text-slate-700">{notice}</p>}
-            {(otp || notice) && <button type="button" className="min-h-11 font-semibold text-sm underline disabled:opacity-50" disabled={loading || !username.trim()} onClick={send}>Resend OTP</button>}
-          </form>
-
+          <div ref={host} />
           <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-between text-xs text-[#525E72]">
             <Link to="/status" className="hover:text-[#1E2432] font-medium">
               Check Status

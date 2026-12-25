@@ -11,6 +11,7 @@ node_modules/
 backend/target/
 frontend/node_modules/
 frontend/dist/
+frontend/otp-ui/dist/
 uploads/
 backend/uploads/
 

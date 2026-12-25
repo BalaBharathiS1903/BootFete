@@ -1,3 +1,4 @@
+import EventWordmark from './EventWordmark';
 import { Link } from 'react-router-dom';
 import { Phone, MapPin } from 'lucide-react';
 import { BootfeetLogo } from './MotionPrimitives';
@@ -21,7 +22,7 @@ export default function Footer() {
           </div>
         </div>
         <div className="space-y-3">
-          <div className="flex items-center gap-3 text-white font-bold"><BootfeetLogo className="w-12 h-12 rounded-full"/> BOOTFETE 2027</div>
+          <div className="flex items-center gap-3 text-white font-bold"><BootfeetLogo className="w-12 h-12 rounded-full"/> <EventWordmark className="text-2xl" /></div>
           <p>{FEST_META.tagline}</p><p>{FEST_META.dateLabel}</p>
         </div>
         <nav aria-label="Footer" className="grid grid-cols-2 gap-4 text-sm content-start">

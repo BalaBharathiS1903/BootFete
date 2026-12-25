@@ -15,15 +15,9 @@ public record EventInformation(
         @Column(name="info_contact",columnDefinition="TEXT") @Size(max=3000) String contact,
         @Column(name="info_instructions",columnDefinition="TEXT") @Size(max=3000) String instructions,
         @Column(name="info_category",columnDefinition="TEXT") @Size(max=3000) String category,
-        @Column(name="info_documenturl",columnDefinition="TEXT") @Size(max=3000) String documentUrl,
-        @Column(name="info_originalurl",columnDefinition="TEXT") @Size(max=3000) String originalUrl,
         @Column(name="info_review",columnDefinition="TEXT") @Size(max=3000) String review) {
 
     public EventInformation forPublic() {
-        return new EventInformation(head, eligibility, rules, evaluation, submission, contact, instructions, category, documentUrl, null, null);
-    }
-
-    public EventInformation withOriginal(String url) {
-        return new EventInformation(head, eligibility, rules, evaluation, submission, contact, instructions, category, documentUrl, url, review);
+        return new EventInformation(head, eligibility, rules, evaluation, submission, contact, instructions, category, null);
     }
 }

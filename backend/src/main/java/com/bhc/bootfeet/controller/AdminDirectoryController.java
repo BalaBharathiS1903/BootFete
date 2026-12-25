@@ -36,12 +36,17 @@ public class AdminDirectoryController {
         this.audit = audit;
     }
 
-    public record StudentView(Long id, Long userId, ParticipantUpdateRequest profile, List<String> registrations, List<String> history) {}
+    public record Participation(String event, String teamCode, RegistrationStatus status, boolean checkedIn) {}
+    public record StudentView(Long id, Long userId, ParticipantUpdateRequest profile, List<String> registrations, List<String> history, List<Participation> participation) {}
 
     @GetMapping("/students")
     public List<StudentView> directory() {
         Map<Long,List<String>> events = new HashMap<>();
+        Map<Long,List<Participation>> participation = new HashMap<>();
         for (StudentEvent link : links.findAll()) {
+            participation.computeIfAbsent(link.getStudent().getId(), k -> new ArrayList<>()).add(
+                    new Participation(link.getEvent().getTitle(), link.getTeam()==null ? null : link.getTeam().getTeamCode(),
+                            link.getStatus(), link.isCheckedIn()));
             events.computeIfAbsent(link.getStudent().getId(), k -> new ArrayList<>()).add(
                 link.getEvent().getTitle() + " · " + link.getStatus() +
                 (link.getTeam() == null ? "" : " · " + link.getTeam().getTeamName() + " (" + link.getTeam().getTeamCode() + ")"));
@@ -55,7 +60,8 @@ public class AdminDirectoryController {
         }
         return students.findAll().stream().filter(s -> !s.isArchived()).map(s -> new StudentView(s.getId(), s.getUser()==null ? null : s.getUser().getId(),
             new ParticipantUpdateRequest(s.getName(),s.getRegisterNo(),s.getCollege(),s.getDepartment(),s.getYear(),s.getEmail(),s.getPhone()),
-            events.getOrDefault(s.getId(),List.of()), history.getOrDefault(s.getId(),List.of()))).toList();
+            events.getOrDefault(s.getId(),List.of()), history.getOrDefault(s.getId(),List.of()),
+            participation.getOrDefault(s.getId(),List.of()))).toList();
     }
 
     @DeleteMapping("/students/{id}")

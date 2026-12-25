@@ -1,0 +1,44 @@
+# Phase 0 Security Audit Report — BOOTFETE 2K27
+
+**Owner:** Agent 4 (QA and Security Auditor — `phase0-qa-security-auditor`, verified by Agent 1)  
+**Framework:** OWASP ASVS v4 & OWASP Top 10 (2021)  
+**Scope:** Static source & configuration audit of backend, frontend, `nginx/nginx.conf`, `docker-compose.yml`, `.env.example`, and Git tracking hygiene. All findings are **Open**.
+
+---
+
+## 1. Security Findings Register
+
+| ID | Severity | Category | Confidence | Location | Evidence & Impact | Recommended Fix | Status |
+|---|---|---|---|---|---|---|---|
+| **SEC-01** | **High** | Business Logic / Abuse (`ASVS V2/V11`) | **Confirmed** | `PublicRegistrationController.java:29-36`; `StudentResolutionHelper.java:24-56`; `RegistrationValidationService.java:127-195,272` | Unauthenticated `POST /api/public/registrations` writes `PENDING` slots immediately without OTP/CAPTCHA, permitting roll-number squatting (`409` DoS against real students), quota/clash exhaustion via `members[]`, `teamCode` attachment without secret, and Admin email flooding. | Structurally resolved by Phase 3 Dept Lead transition; in Phase 1 add Spring IP/roll rate-limiting and digest/batch admin alerts. | Open |
+| **SEC-02** | **High** | Transport / Infra Config (`ASVS V9/V14`) | **Confirmed (Config Weakness)** | `nginx/nginx.conf:30-38`; `docker-compose.yml:24,49,71-78,110-113`; `frontend/Dockerfile:19`; `application.yml:16,46` | Nginx listens on port `80` without TLS, HSTS, or CSP; Docker MySQL uses `useSSL=false&allowPublicKeyRetrieval=true`; Redis runs without password (`REDIS_PASSWORD` unset); `frontend/Dockerfile` omits security headers. | Terminate TLS at edge with HSTS & HTTPS redirect, enforce strict CSP, enable `--requirepass` / `REDIS_PASSWORD`, tighten MySQL SSL outside loopback. | Open |
+| **SEC-03** | **High** | Session / Token Storage (`ASVS V3`) | **Confirmed** | `frontend/src/api/client.js:6-57`; `frontend/src/api/firebase.js:15-17`; `application.yml:77` | 24-hour JWT (`86400000ms`) for all roles including `ADMIN` stored in dual `localStorage` keys (`bootfete_token` + legacy `bootfeet_token`), alongside unpinned dynamic ESM imports from `gstatic.com`. | Shorten `ADMIN` JWT TTL or move to `HttpOnly; Secure; SameSite=Strict` cookies; bundle Firebase SDK locally; drop redundant legacy key; enforce CSP. | Open |
+| **SEC-04** | **Medium** | Secrets Validation (`ASVS V14`) | **Confirmed** | `StartupSecurityValidator.java:48-85`; `application.yml:81-83`; `.env.example:28`; `FormSecretFilter.java:27-56` | `StartupSecurityValidator` checks `JWT_SECRET` & MySQL credentials only when `require-strong-secrets=true` and never checks `GOOGLE_FORM_SECRET` against `.env.example` placeholders. | Validate `GOOGLE_FORM_SECRET` strength/non-placeholder in `StartupSecurityValidator`; fail if `require-strong-secrets=false` in prod. | Open |
+| **SEC-05** | **Medium** | Injection / CSV-XLSX (`CWE-1236`) | **Confirmed** | `ExcelExportService.java:53-80` | Writes raw user fields (`teamName`, `name`, `college`, `membersStr`) into `.xlsx` cells without neutralizing leading `=`, `+`, `-`, `@`, `\t`, `\r` (unlike `Directory.jsx:72`). | Neutralize formula prefixes with leading `'` in `ExcelExportService` and mandatory Phase 6 `CsvUtils` exporter. | Open |
+| **SEC-06** | **Medium** | Auth / Enumeration & Lockout DoS (`ASVS V2`) | **Confirmed** | `AuthService.java:58-75,116-136`; `User.java:43-73`; `AuthController.java:18-68`; `nginx/nginx.conf:39` | 5 wrong OTPs lock any known username/email (`admin`, Event Heads) for 15m; verify/login endpoints skip `OtpRateLimit` and leak `410 GONE` vs `429` vs `401` + BCrypt timing difference; `pending-` User row inserted before OTP verification. | Add Spring IP+identifier rate-limit on verify/login; normalize response code (`401`) & constant-time dummy check; defer `pending-` User creation until verification succeeds. | Open |
+| **SEC-07** | **Medium** | Data Exposure / Rate Limit (`ASVS V4/V11`) | **Confirmed** | `PublicRegistrationController.java:38-46`; `RegistrationService.java:68-147`; `nginx/nginx.conf:36,50-69` | `/api/public/registrations/history` has no Nginx `limit_req` and returns `portalUsername`; `GET /api/public/teams/{accessToken}` exposes member emails & `portalUsername` indefinitely without expiry/rotation. | Rate-limit history/team endpoints; omit `portalUsername` from unauthenticated responses; mask emails or expire tokens on team links. | Open |
+| **SEC-08** | **Medium** | File Upload / Resource DoS (`ASVS V12`) | **Confirmed** | `QuestionBankService.java:214-237,510-541`; `ImportService.java:131-142,258-327` | `.xlsx` parsed via `XSSFWorkbook` without `ZipSecureFile.setMinInflateRatio` tightening or row/cell caps; CSV parsers buffer unlimited rows; checks filename extension only. | Enforce max row cap (e.g., 5,000), tighten POI `ZipSecureFile` limits / streaming parser, verify file content headers. | Open |
+| **SEC-09** | **Medium** | Availability / Unbounded Queries | **Confirmed** | `AdminDirectoryController.java:42-65`; `AdminRegistrationController.java:154-167,287-300`; `MessagingService.java:198-203`; `AuditService.java:51-54` | Full-table `.findAll()` loads across `/api/admin/students`, `?view=teams`, `/api/messages/admin/all`, `/api/admin/audit-logs/overrides`, and unpaged exports. | Paginate directory, teams, messages, and override logs; bound/stream exports. | Open |
+| **SEC-10** | **Medium** | Availability / Timeout DoS | **Confirmed** | `EmailService.java:227-285`; `frontend/src/api/client.js:85` | `POST /api/admin/email/broadcast` sends SMTP synchronously per recipient on HTTP thread (2x up to 40s timeouts) vs 30s Axios timeout, causing timeouts & duplicate re-sends. | Execute broadcast asynchronously with persisted job status and `202 Accepted`. | Open |
+| **SEC-11** | **Low** | Info Disclosure | **Confirmed** | `PublicHealthController.java:35-65`; `nginx/nginx.conf:61-69` | Public `/api/public/health` exposes DB and Redis status (`UP`/`DOWN`/`DISABLED`). | Return minimal `{"status":"UP"}` publicly and restrict component details to admin/loopback. | Open |
+| **SEC-12** | **Low** | Auth Flow & Error Leakage | **Confirmed** | `LoginPage.jsx:22-32`; `AdminAuthController.java:20-23`; `AuthService.java:127-131`; `ApprovalService.java:343`; `nginx/nginx.conf:39,61` | `AdminLoginPage` posts to `/api/auth/login` instead of `/api/admin/auth/login`; `ApprovalService:343` leaks staff email ownership to Event Head; `/auth/send-otp` aliases are unproxied in `nginx.conf`. | Route `AdminLoginPage` through `/api/admin/auth/login`; sanitize staff email conflict error; align proxy/alias routes. | Open |
+| **SEC-13** | **Info** | Proctoring Trust Boundary | **Confirmed (Design Limit)** | `StudentExamPage.jsx:136-230`; `StudentExamController.java:57-63` | Violation events are client-reported; server properly enforces attempt ownership, timer `expiresAt`, pause lock, single live attempt, 3-strike DQ, answer key omission, and hidden unpublished scores. | Document as inherent browser proctoring boundary; retain strict server-side timing/answer controls. | Open |
+
+---
+
+## 2. Cross-Checked QA & Security Observations
+
+- **`QA-01` (High, Confirmed):** Docker `eclipse-temurin:17-jre-alpine` runs UTC while `ExamService.startTest` checks `Asia/Kolkata` and MySQL `DB_URL` configures `Asia/Kolkata` (see `BE-14`).
+- **`QA-02` (Medium, Confirmed):** `QuestionBankService.parseCsvRows` splits multiline quoted prompts (`BE-10`).
+- **`QA-03` (Low, Confirmed):** `EventOperationsPage.jsx:104` sets `completedAt: true` (boolean instead of timestamp).
+- **`QA-04` (Low, Confirmed):** `OtpRateLimit` uses default `REPEATABLE READ` isolation (`@Transactional` without `READ_COMMITTED` or MySQL concurrency tests).
+- **Hygiene Check:** `.env` and `backend/heads.private.csv` exist locally, are gitignored, and `git ls-files` confirms neither is tracked. `nginx.conf` omits paths/tokens from access logs.
+
+---
+
+## 3. Phase 9 Security Verification Plan (Post-Implementation)
+
+Upon completion of Phases 1–8, Agent 4 will execute full OWASP ASVS verification covering:
+- **Authentication & Session:** Bcrypt/CSPRNG OTP strength, expiry, replay, resend invalidation, cooldown, IP/account rate-limits, `tokenVersion` revocation, zero secret logging.
+- **Authorization & IDOR/BOLA:** Automated role matrix (`Anon`, `STUDENT`, `DEPT_LEAD`, `EVENT_HEAD`, `JUDGE`, `ADMIN`) across all endpoints, verifying cross-unit denial, cross-event denial, and strict per-role JSON serialization (no leaked names/college/shift/dept/food fields).
+- **Injection / CSV / Config:** Formula-injection tests on food CSV & registration XLSX exports, malformed/oversized CSV/XLSX upload bounds, SQL/JPQL parameter binding review, SpotBugs + FindSecBugs (`mvn verify -Pquality`), OWASP Dependency-Check (`-Psca`), `npm audit`, `eslint`, `tsc`, and `Semgrep`/`Trivy` if installed in CI.

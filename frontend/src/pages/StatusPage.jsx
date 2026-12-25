@@ -3,7 +3,7 @@ import { Award, Clock, MapPin, Search, ShieldCheck } from 'lucide-react';
 import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
 import client, { formatApiError } from '../api/client';
-import { formatTime12 } from '../data/eventConfig';
+import { roundLabel, formatTime12 } from '../data/eventConfig';
 import {
   BoardCard,
   Button,
@@ -54,7 +54,7 @@ export default function StatusPage() {
               Registration Status &amp; Confirmation
             </h1>
             <p className="text-xs sm:text-sm text-[#525E72] mt-1">
-              Enter your registered email and roll number to inspect round venues, approval status, check-in, and portal access.
+              Enter your own registered email and roll number, even if your department registered you. Your individual and team events appear together.
             </p>
           </div>
 
@@ -115,7 +115,7 @@ export default function StatusPage() {
                   <div className="space-y-3 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <h2 className="font-display font-bold text-lg text-[#1E2432]">{r.eventTitle} · ₹{r.price ?? 150}</h2>
+                        <h2 className="font-display font-bold text-lg text-[#1E2432]">{r.eventTitle}</h2>
                         <div className="text-[#525E72] font-mono">
                           {r.registrationCode} · {r.studentName} ({r.registerNo})
                         </div>
@@ -134,7 +134,7 @@ export default function StatusPage() {
                     <div className="flex flex-wrap gap-2">
                       {(r.rounds || []).map((rd) => (
                         <TagChip key={rd.id}>
-                          <strong>{rd.roundType}</strong>
+                          <strong>{roundLabel(rd.roundType)}</strong>
                           <Clock className="w-3 h-3" /> {formatTime12(rd.startTime)}–{formatTime12(rd.endTime)}
                           <MapPin className="w-3 h-3" /> {rd.venueName}
                         </TagChip>
@@ -160,7 +160,7 @@ export default function StatusPage() {
                       </div>
                     )}
 
-                    {r.teamName && <p>Team · {r.teamName}. Use the private link from your registration receipt to open the workspace.</p>}
+                    {r.teamName && <p>Team · {r.teamName}. Your event team leader can open the private workspace from the registration receipt.</p>}
                   </div>
                 </BoardCard>
               ))

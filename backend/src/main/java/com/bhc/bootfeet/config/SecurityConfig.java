@@ -70,6 +70,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                 .requestMatchers("/api/public/**").permitAll()
                 .requestMatchers("/api/integrations/google-form").permitAll()
+                .requestMatchers("/api/auth/send-otp", "/api/auth/verify-otp", "/auth/send-otp", "/auth/verify-otp").permitAll()
                 .requestMatchers("/api/auth/otp", "/api/auth/login", "/api/admin/auth/login").permitAll()
                 .requestMatchers("/api/auth/**").authenticated()
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")

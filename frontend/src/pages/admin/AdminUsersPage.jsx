@@ -186,7 +186,7 @@ export default function AdminUsersPage() {
                 {events.map((ev) => (
                   <BoardCard key={ev.id} accent="obsidian">
                     <div className="grid sm:grid-cols-2 gap-3 items-center text-xs">
-                      <div className="font-display font-bold text-sm text-[#1E2432]">{ev.title} · ₹{ev.price}</div>
+                      <div className="font-display font-bold text-sm text-[#1E2432]">{ev.title}</div>
                       <Select disabled={assigning}
                         aria-label={`${ev.title} Event Head`}
                         value={ev.eventHead?.id || ''}

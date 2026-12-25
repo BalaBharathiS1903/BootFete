@@ -1,5 +1,6 @@
 import { BootfeetLogo } from '../../components/common/MotionPrimitives';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createFocusLossGate } from './focusLoss';
 import { createAnswerQueue } from './answerQueue';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Clock, Lock, Send, ShieldAlert } from 'lucide-react';
@@ -32,13 +33,37 @@ export default function StudentExamPage() {
   const [error, setError] = useState('');
 
   const submittingRef = useRef(false);
+  const [focusLoss] = useState(createFocusLossGate);
   const lastViolationTsRef = useRef(0);
   const [submitting, setSubmitting] = useState(false);
   const [answers] = useState(() => createAnswerQueue(
-    (answer) => client.put(`/api/student/attempts/${attemptId}/answer`, answer),
+    async (answer) => {
+      const { data } = await client.put(`/api/student/attempts/${attemptId}/answer`, answer);
+      if (data.autoSubmitted && data.result) setFinalResult(data.result);
+    },
     setSaving,
     (err) => setError(formatApiError(err, 'Auto-save failed. Submit to retry.'))
   ));
+
+  useEffect(() => {
+    if (!session || finalResult || disqualifiedMsg) return;
+    const retry = () => {
+      if (paused || submittingRef.current || !answers.hasPending()) return;
+      answers.flush().then(() => setError('')).catch(err =>
+        setError(formatApiError(err, 'Auto-save failed. Submit to retry.')));
+    };
+    const warn = (event) => {
+      if (!answers.hasPending()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('online', retry);
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      window.removeEventListener('online', retry);
+      window.removeEventListener('beforeunload', warn);
+    };
+  }, [answers, session, paused, finalResult, disqualifiedMsg]);
 
   const submitExam = useCallback(async () => {
     if (paused || submittingRef.current || finalResult || disqualifiedMsg) return;
@@ -81,6 +106,7 @@ export default function StudentExamPage() {
         if (!active) return;
         const st = res.data;
         if (typeof st.remainingSeconds === 'number') setRemaining(st.remainingSeconds);
+        if (typeof st.violationCount === 'number') setViolations(prev => Math.max(prev, st.violationCount));
         setPaused(st.testStatus === 'PAUSED');
         if (st.testStatus === 'CANCELLED') {
           setDisqualifiedMsg('The administrator cancelled this examination.');
@@ -91,6 +117,9 @@ export default function StudentExamPage() {
         }
         if (st.attemptStatus === 'DISQUALIFIED') {
           setDisqualifiedMsg('You were disqualified. Contact the admin for a retest.');
+        } else if (st.attemptStatus === 'IN_PROGRESS' && st.testStatus === 'LIVE' && st.remainingSeconds === 0) {
+          // Retry after a failed save or lost submit response even when the countdown is already zero.
+          submitExam();
         } else if (st.attemptStatus === 'SUBMITTED' || st.attemptStatus === 'AUTO_SUBMITTED') {
           if (st.result) setFinalResult(st.result);
           else submitExam();
@@ -118,7 +147,8 @@ export default function StudentExamPage() {
           details,
         });
         const d = res.data;
-        if (typeof d.violationCount === 'number') setViolations(d.violationCount);
+        if (typeof d.violationCount === 'number') setViolations(prev => Math.max(prev, d.violationCount));
+        if (d.status === 'AUTO_SUBMITTED' && d.result) setFinalResult(d.result);
         if (d.disqualified) {
           setDisqualifiedMsg(d.message || 'You were disqualified. Contact the admin for a retest.');
           if (d.result) setFinalResult(d.result);
@@ -135,11 +165,13 @@ export default function StudentExamPage() {
   useEffect(() => {
     if (!session?.proctoringEnabled || finalResult || disqualifiedMsg) return;
 
+    const onFocus = () => focusLoss.resume(!document.hidden, document.hasFocus());
     const onVis = () => {
-      if (document.hidden) triggerViolation('TAB_SWITCH', 'Switched away from active test tab');
+      if (!document.hidden) onFocus();
+      else if (focusLoss.leave()) triggerViolation('TAB_SWITCH', 'Switched away from active test tab');
     };
     const onBlur = () => {
-      triggerViolation('WINDOW_BLUR', 'Browser window lost focus');
+      if (focusLoss.leave()) triggerViolation('WINDOW_BLUR', 'Browser window lost focus');
     };
     const blockClipboard = (e) => {
       e.preventDefault();
@@ -175,6 +207,7 @@ export default function StudentExamPage() {
     document.addEventListener('dragstart',blockClipboard);
     document.addEventListener('drop',blockClipboard);
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('focus', onFocus);
     window.addEventListener('blur', onBlur);
     document.addEventListener('copy', blockClipboard);
     document.addEventListener('paste', blockClipboard);
@@ -187,12 +220,13 @@ export default function StudentExamPage() {
       document.removeEventListener('dragstart',blockClipboard);
       document.removeEventListener('drop',blockClipboard);
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', onFocus);
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('copy', blockClipboard);
       document.removeEventListener('paste', blockClipboard);
       document.removeEventListener('cut', blockClipboard);
     };
-  }, [session, finalResult, disqualifiedMsg, triggerViolation]);
+  }, [session, finalResult, disqualifiedMsg, triggerViolation, focusLoss]);
 
 
   useEffect(()=>{

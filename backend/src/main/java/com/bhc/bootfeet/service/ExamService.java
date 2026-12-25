@@ -8,6 +8,7 @@ import com.bhc.bootfeet.security.AuthenticatedUser;
 import com.bhc.bootfeet.security.StudentAccessGuard;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -660,7 +661,7 @@ public class ExamService {
         Attempt attempt;
         if (inProgress.isPresent()) {
             attempt = inProgress.get();
-            if (LocalDateTime.now().isAfter(attempt.getExpiresAt())) {
+            if (!LocalDateTime.now().isBefore(attempt.getExpiresAt())) {
                 finalizeAttempt(attempt, "AUTO_SUBMITTED");
                 throw new ExpiredAttempt();
             }
@@ -735,7 +736,7 @@ public class ExamService {
         if (!"IN_PROGRESS".equals(attempt.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Attempt is already closed: " + attempt.getStatus());
         }
-        if (LocalDateTime.now().isAfter(attempt.getExpiresAt())) {
+        if (!LocalDateTime.now().isBefore(attempt.getExpiresAt())) {
             Result res = finalizeAttempt(attempt, "AUTO_SUBMITTED");
             return Map.of("autoSubmitted", true, "result", toResultItem(res, true));
         }
@@ -759,6 +760,9 @@ public class ExamService {
             }
         } else {
             text = req.answerText() != null ? req.answerText() : "";
+            if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 65535) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Answer exceeds the 65535-byte text limit");
+            }
         }
 
         Answer ans = answerRepository.findByAttemptIdAndQuestionId(attemptId, q.getId())
@@ -772,7 +776,9 @@ public class ExamService {
         return Map.of("saved", true, "questionId", q.getId());
     }
 
-    @Transactional
+    // A second submit may wait on the attempt lock after reading the student.
+    // Read the first submitter's committed result once that lock is acquired.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ExamDto.ResultItem submitAttempt(AuthenticatedUser principal, Long attemptId) {
         Student student = studentAccessGuard.requireStudent(principal);
         Attempt attempt = findAttemptOwnedOrThrow(attemptId, student.getId());
@@ -787,7 +793,7 @@ public class ExamService {
             throw new ResponseStatusException(HttpStatus.LOCKED, "Wait for the administrator to resume the exam");
         }
         requireStatus(attempt.getTest(), "LIVE");
-        String finalStatus = LocalDateTime.now().isAfter(attempt.getExpiresAt()) ? "AUTO_SUBMITTED" : "SUBMITTED";
+        String finalStatus = !LocalDateTime.now().isBefore(attempt.getExpiresAt()) ? "AUTO_SUBMITTED" : "SUBMITTED";
         Result res = finalizeAttempt(attempt, finalStatus);
         return toResultItem(res, true);
     }
@@ -805,6 +811,13 @@ public class ExamService {
                     "maxViolations", test.getMaxViolations(),
                     "disqualified", "DISQUALIFIED".equals(attempt.getStatus())
             );
+        }
+
+        if (!LocalDateTime.now().isBefore(attempt.getExpiresAt())) {
+            Result result = finalizeAttempt(attempt, "AUTO_SUBMITTED");
+            return Map.of("status", attempt.getStatus(), "violationCount", attempt.getViolationCount(),
+                    "maxViolations", test.getMaxViolations(), "disqualified", false,
+                    "result", toResultItem(result, true));
         }
 
         Violation v = new Violation();

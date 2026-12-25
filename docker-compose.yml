@@ -1,3 +1,54 @@
+x-backend: &backend-base
+    image: ${BOOTFETE_API_IMAGE:-bootfete-api:local}
+    stop_grace_period: 45s
+    volumes:
+      - type: bind
+        source: ./backend/heads.private.csv
+        target: /run/bootfete/heads.csv
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "4", "-O", "/dev/null", "http://127.0.0.1:8080/api/public/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      # First boot may migrate an empty schema while other builds are running.
+      start_period: ${BACKEND_START_PERIOD:-900s}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/bootfeet_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata
+      DB_USERNAME: ${DB_USERNAME:-bootfeet_app}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env}
+      CACHE_TYPE: redis
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      HEAD_SEED_PATH: /run/bootfete/heads.csv
+      ADMIN_DEFAULT_USERNAME: ${ADMIN_DEFAULT_USERNAME:-admin}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?ADMIN_EMAIL must be set in .env}
+      MAIL_HOST: ${MAIL_HOST:-smtp.gmail.com}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
+      FIREBASE_VAPID_PUBLIC_KEY: ${FIREBASE_VAPID_PUBLIC_KEY:-}
+      GOOGLE_FORM_SECRET: ${GOOGLE_FORM_SECRET:-}
+      SPRING_PROFILES_ACTIVE: prod
+      # Only nginx is exposed and it overwrites X-Real-IP on each auth request.
+      APP_AUTH_TRUST_NGINX: "true"
+      GOOGLE_SHEETS_ACCESS_TOKEN: ${GOOGLE_SHEETS_ACCESS_TOKEN:-}
+      GOOGLE_SHEET_RANGE: ${GOOGLE_SHEET_RANGE:-A:Z}
+      GOOGLE_SHEET_ID: ${GOOGLE_SHEET_ID:-}
+      HIKARI_MAX_POOL: 25
+      TOMCAT_MAX_THREADS: 200
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost}
+
+
 services:
   mysql:
     image: mysql:8.0
@@ -26,67 +77,29 @@ services:
       timeout: 3s
       retries: 5
 
-  backend-1: &backend-base
+  backend-1:
+    <<: *backend-base
     build: ./backend
-    volumes:
-      - type: bind
-        source: ./backend/heads.private.csv
-        target: /run/bootfete/heads.csv
-        read_only: true
-        bind:
-          create_host_path: false
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-T", "4", "-O", "/dev/null", "http://127.0.0.1:8080/api/public/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-      start_period: 240s
-    depends_on:
-      mysql:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    environment:
-      DB_URL: jdbc:mysql://mysql:3306/bootfeet_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata
-      DB_USERNAME: ${DB_USERNAME:-bootfeet_app}
-      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env}
-      CACHE_TYPE: redis
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
-      HEAD_SEED_PATH: /run/bootfete/heads.csv
-      ADMIN_DEFAULT_USERNAME: ${ADMIN_DEFAULT_USERNAME:-admin}
-      ADMIN_EMAIL: ${ADMIN_EMAIL:?ADMIN_EMAIL must be set in .env}
-      MAIL_HOST: ${MAIL_HOST:-smtp.gmail.com}
-      MAIL_PORT: ${MAIL_PORT:-587}
-      MAIL_USERNAME: ${MAIL_USERNAME:-}
-      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
-      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
-      FIREBASE_VAPID_PUBLIC_KEY: ${FIREBASE_VAPID_PUBLIC_KEY:-}
-      GOOGLE_FORM_SECRET: ${GOOGLE_FORM_SECRET:-}
-      SPRING_PROFILES_ACTIVE: prod
-      GOOGLE_SHEETS_ACCESS_TOKEN: ${GOOGLE_SHEETS_ACCESS_TOKEN:-}
-      GOOGLE_SHEET_RANGE: ${GOOGLE_SHEET_RANGE:-A:Z}
-      GOOGLE_SHEET_ID: ${GOOGLE_SHEET_ID:-}
-      HIKARI_MAX_POOL: 25
-      TOMCAT_MAX_THREADS: 200
-      FRONTEND_URL: ${FRONTEND_URL:-http://localhost}
+    pull_policy: build
 
   backend-2:
     <<: *backend-base
+    pull_policy: never
     depends_on:
       backend-1:
         condition: service_healthy
 
   backend-3:
     <<: *backend-base
+    pull_policy: never
     depends_on:
       backend-1:
         condition: service_healthy
 
   frontend:
     build:
-      context: ./frontend
+      context: .
+      dockerfile: frontend/Dockerfile
       args:
         VITE_API_BASE_URL: /api
         VITE_FIREBASE_PROJECT_ID: ${VITE_FIREBASE_PROJECT_ID:-}

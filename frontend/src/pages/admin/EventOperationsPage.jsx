@@ -70,27 +70,34 @@ function WebsiteForm({ event }) {
   </SurfaceCard>;
 }
 
-export default function EventOperationsPage() {
+export default function EventOperationsPage({ leaderboard = false }) {
   const [events, setEvents] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [current, setCurrent] = useState('');
   const [form, setForm] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
+    setLoading(true);
+    setError('');
+    setForm(false);
     client.get('/api/admin/events').then(({ data }) => {
-      setEvents(data);
-      setCurrent(String(data[0]?.id ?? ''));
-      if (!data.length) setError('Create an event first.');
-    }).catch(err => setError(formatApiError(err)));
-  }, []);
+      const available = leaderboard ? data.filter(e => e.completedAt) : data;
+      setEvents(available);
+      setCurrent(String(available[0]?.id ?? ''));
+      if (!available.length && !leaderboard) setError('Create an event first.');
+    }).catch(err => setError(formatApiError(err))).finally(() => setLoading(false));
+  }, [leaderboard]);
   const event = events.find(ev => String(ev.id) === current);
   return <AdminLayout><div className="space-y-5">
-    <h1 className="text-2xl font-display font-extrabold">Results &amp; registration forms</h1>
+    <h1 className="text-2xl font-display font-extrabold">{leaderboard ? 'Leaderboard' : 'Result Management'}</h1>
     <div className="flex flex-wrap items-center gap-2">
-      <Select aria-label="Select event" className="max-w-xs" value={current} onChange={e => setCurrent(e.target.value)}>
+      {loading && <p role="status">Loading events…</p>}
+      {!loading && leaderboard && !events.length && !error && <p>No completed events to display.</p>}
+      {!!events.length && <Select aria-label="Select event"  className="max-w-xs" value={current} onChange={e => setCurrent(e.target.value)}>
         {events.map(ev => <option key={ev.id} value={ev.id}>{ev.title}</option>)}
-      </Select>
-      <Button variant={form ? 'secondary' : 'primary'} onClick={() => setForm(false)}>Scores &amp; winners</Button>
-      <Button variant={form ? 'primary' : 'secondary'} onClick={() => setForm(true)}>Registration form</Button>
+      </Select>}
+      {!leaderboard && <><Button variant={form ? 'secondary' : 'primary'} onClick={() => setForm(false)}>Scores &amp; winners</Button>
+      <Button variant={form ? 'primary' : 'secondary'} onClick={() => setForm(true)}>Registration form</Button></>}
     </div>
     <ToastBanner tone="error" message={error} onClose={() => setError('')} />
     {event && (form ? <WebsiteForm key={current} event={event} /> : <Standings key={current} event={event} portal="admin"

@@ -1,0 +1,37 @@
+# R02 · Infrastructure and startup
+
+**FAIL for release.** The user's stack was inspected in place. The separate release lab has its own project name, loopback ports, generated credentials, blank MySQL volume, Redis, mail sink, synthetic head fixture and mounted JAR. The lab uses a cached Java 17 container runtime, avoiding replacement of existing images. The packaged JAR used by the lab preceded the Swagger-only dependency update. The last package requires a new image build and staging sign-off.
+
+## Startup diagnosis
+
+The pasted spring-boot:run failed to bind host port 8080. The Maven plugin's exit code 1 follows that failure. PID 16128 was already running the BOOTFETE JAR and returned HTTP 200. All three Compose instances use internal port 8080. They did not claim that host port. The Nginx publication in this workspace is 127.0.0.1:18081. The checked-in base mapping is 80:80. Do not start both modes by accident.
+
+The new backend/run-local.ps1 checked the occupied port, printed the listener identity and returned without launching another process. It binds a chosen free port to loopback. The dev proxy accepts BOOTFETE_DEV_PORT. These options are documented in the README. They do not change the direct Maven command. A manual launch can initialize Flyway before HTTP binding fails, so verify the database even after a startup error.
+
+## Schema and runtime
+
+- The recorded V23 history and isolated V24 history match exactly through 23. The only new migration is V24__form_delivery_keys.sql, checksum 1326402476. It creates a per-delivery claim and backfills historical hashes, preserving ambiguous keys as nonmatches. No migration was added in this pass.
+- Initial read-only MySQL inspection already showed V24 applied on the existing stack. The three existing replicas shared one JAR digest and only included V23. Health therefore did not establish that intake was protected. Never run old and new webhook writers together. Before resuming writes compare claim keys and receipts added since migration, reconcile gaps under owner control and investigate conflicting hashes. Avoid editing any installed migration.
+- The isolated boot executed 24 migrations in 5 min 7.553 s with other builds active. Compose initially declared the first replica unhealthy before Flyway completed. Continuing the same database succeeded. The checked-in health start period is now configurable through BACKEND_START_PERIOD, default 900s. Healthy responses still allow immediate progression. This is a startup allowance, not a bigger request timeout. Rehearse against an authorized staging copy.
+- Compose builds one shared backend image from backend-1. Replicas 2 and 3 use it without pulling or rebuilding. The default image is bootfete-api:local. For release supply an approved immutable image tag. Do not apply the local build policy to a prebuilt production rollout without review. The Docker context now omits test sources from the Java compile and removes the dependency prefetch pass. The frontend dependency layer uses both lockfiles, no root lifecycle duplication and a separate OTP install. Node modules and tests stay outside the static runtime. No global prune, volume removal or image deletion was performed.
+- The Spring app uses graceful shutdown and Compose supplies a 45-second stop window. This does not make asynchronous mail durable. Nginx config and local gateway health remain distinct from external TLS verification. Local traffic is HTTP. The internal MySQL URL explicitly disables TLS. Production must demonstrate TLS termination and verified database identity or a documented, approved transport policy.
+- The first local gateway/frontend log inspection classified 272 records and found no matches for the selected team-path and credential markers. It cannot clear archived or externally hosted logs. The browser bundle contains the expected Firebase client key. Restrict its origins and APIs. Never copy service account credentials to frontend variables.
+- Google, production mail, push delivery, public TLS chain, backup restoration, failover and the exact rebuilt production images are pending. The local SMTP sink exercises delivery paths only. A fresh Dockerfile build of the final asset update is not certified by a mounted JAR test.
+
+## Isolated verification
+
+After the initial startup timeout the same database and containers continued booting. All three backends reached healthy. One parallel startup took 489.716 seconds. The three lab JAR SHA-256 values matched ea945170cb57b5097ae05c85f55cfe47839468038019be5fc3257b8c16895558. The isolated Nginx syntax check passed. Twelve gateway health requests reached three distinct upstreams via a test-only response header. An OTP sent on one node was verified on another and the admin identity was accepted on the third. Mailpit captured the email. This proves neither real inbox delivery nor TLS. The new start period passed Compose validation. A new cold start under that setting still needs rehearsal.
+
+## Docker build checks
+
+Docker Desktop Buildx checked both Dockerfiles against public image metadata. The backend check exited 0 with no warnings. The frontend check exited 1 for SecretsUsedInArgOrEnv on VITE_FIREBASE_API_KEY. The build accepts that public Firebase browser setting through Compose. Both the application and messaging worker embed it. This is a flagged build input, not evidence that a server credential was found. No warning was suppressed. A secret mount alone would not make a value private in compiled browser JavaScript.
+
+Verify that this is a dedicated Firebase-only browser key restricted to intended APIs and origins. Never pass private credentials in VITE variables. For actual build-only credentials use [Docker secret mounts](https://docs.docker.com/reference/build-checks/secrets-used-in-arg-or-env/). See [Firebase key guidance](https://firebase.google.com/docs/projects/api-keys). Require owner review of restrictions and the remaining warning before release. No full clean image build or registry push is claimed.
+
+## Patched candidate
+
+The test project recreated only the three application replicas with the revised JAR. Each returned SHA-256 ab5d3058ca2485b08fd825300af07d97b12919e8c443af144c004df2ba16f724, matching the local build. All three became healthy under the new 900-second allowance on existing V24 data. The reloaded gateway reached three nodes again. The initial cache test looked for a removed row. Published events remain visible when closed. The corrected test read isOpen on a different replica after each toggle and observed both the change and restoration. Node 3 rejected a session after logout on node 2. This does not certify the separate, existing V23 stack or an immutable production image.
+
+## Shutdown and cleanup
+
+The lab used a 100-second stop allowance to observe shutdown. Each Java process reported graceful Tomcat shutdown and Hikari pool closure, with Docker exit 143 following termination. Verify the configured 45-second window again under load. Only the six stopped test application, mail and gateway containers were removed. The isolated MySQL and Redis containers remain stopped with their volumes intact. The temporary clean npm dependency copy and scratch Maven project descriptors were removed. No shared images or build caches were pruned. The original three replicas remained healthy. The original standalone process still owned 8080, and both local health URLs returned 200.

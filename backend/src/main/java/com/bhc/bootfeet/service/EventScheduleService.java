@@ -251,8 +251,8 @@ public class EventScheduleService {
                     String t1 = r1.getStartTime().format(TIME_FMT) + "-" + r1.getEndTime().format(TIME_FMT);
                     String t2 = r2.getStartTime().format(TIME_FMT) + "-" + r2.getEndTime().format(TIME_FMT);
                     String msg = r1.getVenue().getName() + " is double-booked on " + r1.getRoundDate()
-                            + ": " + r1.getEvent().getTitle() + " (" + r1.getRoundType() + " " + t1 + ")"
-                            + " & " + r2.getEvent().getTitle() + " (" + r2.getRoundType() + " " + t2 + ")";
+                            + ": " + r1.getEvent().getTitle() + " (" + r1.getRoundType().label() + " " + t1 + ")"
+                            + " & " + r2.getEvent().getTitle() + " (" + r2.getRoundType().label() + " " + t2 + ")";
                     warnings.add(new EventDto.VenueConflictWarning(
                             r1.getVenue().getId(),
                             r1.getVenue().getName(),
@@ -276,11 +276,7 @@ public class EventScheduleService {
     private void applyPublication(Event event, EventDto.SaveEventRequest req, AuthenticatedUser admin) {
         if (req.published() != null) event.setPublished(req.published());
         if (req.information() != null) {
-            String url = req.information().documentUrl();
-            if (url != null && !url.isBlank() && !url.matches("https://docs[.]google[.]com/document/d/[a-zA-Z0-9_-]+(?:/[^\\s]*)?"))
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Use a Google Docs document URL");
-            String original = event.getInformation() == null ? url : event.getInformation().originalUrl();
-            event.setInformation(req.information().withOriginal(original));
+            event.setInformation(req.information());
         }
         if (admin != null) event.recordEdit(admin.userId());
     }
@@ -350,7 +346,11 @@ public class EventScheduleService {
                 round.setEndTime(rr.endTime());
                 round.setVenue(venue);
             }
-            if (event.getId() != null && existing.keySet().stream().anyMatch(type -> !seenTypes.contains(type))) {
+            if (seenTypes.contains(RoundType.PRELIMS_MAINS)) {
+                if (seenTypes.size() != 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Use either one combined slot or separate prelims and mains");
+            }
+            if (event.getId() != null && !seenTypes.contains(RoundType.PRELIMS_MAINS) && existing.keySet().stream().anyMatch(type -> !seenTypes.contains(type))) {
                 for (Registration entry : registrationRepository.findByEventIdOrderByCreatedAtDesc(event.getId())) {
                     if ((!seenTypes.contains(RoundType.PRELIMS) && entry.getPrelimsScore() != null)
                             || (!seenTypes.contains(RoundType.FINALS) && entry.getFinalsScore() != null)) {

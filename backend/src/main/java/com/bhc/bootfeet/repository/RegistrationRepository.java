@@ -25,6 +25,12 @@ public interface RegistrationRepository extends JpaRepository<Registration, Long
     void markConfirmationSent(@Param("id") Long id, @Param("confirmedAt") java.time.LocalDateTime confirmedAt);
 
     boolean existsByEventIdAndWinnerPlaceAndIdNot(Long eventId, Integer place, Long id);
+    @EntityGraph(attributePaths = {"student", "team", "team.leader"})
+    List<Registration> findTop5ByOrderByCreatedAtDescIdDesc();
+
+    @EntityGraph(attributePaths = {"team", "event"})
+    List<Registration> findByTeamArchivedFalseOrderByCreatedAtDescIdDesc();
+
     boolean existsByRegistrationCode(String registrationCode);
 
     @EntityGraph(attributePaths = {"event", "student", "student.user", "team", "overrideBy"})
@@ -49,7 +55,9 @@ public interface RegistrationRepository extends JpaRepository<Registration, Long
            "AND (:source IS NULL OR r.source = :source) " +
            "AND (:q IS NULL OR LOWER(r.registrationCode) LIKE :q OR LOWER(r.student.registerNo) LIKE :q " +
            "     OR LOWER(r.student.name) LIKE :q OR LOWER(r.student.email) LIKE :q " +
-           "     OR LOWER(t.teamName) LIKE :q) " +
+           "     OR LOWER(t.teamName) LIKE :q OR LOWER(t.teamCode) LIKE :q " +
+           "     OR EXISTS (SELECT se.id FROM StudentEvent se WHERE se.registration = r AND " +
+           "         (LOWER(se.student.name) LIKE :q OR LOWER(se.student.registerNo) LIKE :q))) " +
            "ORDER BY r.createdAt DESC, r.id DESC")
     List<Registration> searchRegistrations(
             @Param("eventId") Long eventId,

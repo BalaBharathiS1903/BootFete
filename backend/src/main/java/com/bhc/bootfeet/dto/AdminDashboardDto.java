@@ -10,8 +10,15 @@ public record AdminDashboardDto(
         long cancelledCount,
         long openConflictsCount,
         long venueWarningsCount,
+        long totalTeams,
+        long totalParticipants,
+        long attendanceCompleted,
+        List<RecentRegistration> recentRegistrations,
         List<EventCount> eventCounts
 ) {
+    public record RecentRegistration(Long id, String teamCode, String leaderName, String college,
+                                     String department, java.time.LocalDateTime createdAt) {}
+
     public record EventCount(
             Long eventId,
             String eventTitle, int price,

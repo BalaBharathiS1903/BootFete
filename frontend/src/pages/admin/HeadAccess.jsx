@@ -28,8 +28,8 @@ export default function HeadAccess() {
       const results=await Promise.allSettled(list.map(row=>client.post('/api/admin/head-access/'+row.id)));
       const failed=list.filter((_,i)=>results[i].status==='rejected');
       if (failed.length) setError('Retry delivery for ' + failed.map(r=>r.event).join(', '));
-      else if (results.some(result=>result.status==='fulfilled' && result.value.data.delivery==='Wait 60 seconds'))
-        setError('Allow 60 seconds between emails to the same head.');
+      else if (results.some(result=>result.status==='fulfilled' && result.value.data.delivery==='Wait 30 seconds'))
+        setError('Allow 30 seconds between emails to the same head.');
       await load();
     } finally { setWorking(false); }
   }
@@ -63,7 +63,7 @@ export default function HeadAccess() {
   const eligible=rows.filter(r=>r.email && r.delivery!=='Sending');
   return <AdminLayout><div className="space-y-5">
     <h1 className="text-2xl font-display font-extrabold">Event Head Access</h1>
-    <p className="text-sm">Each invitation includes a single-use code valid for ten minutes. Assign missing accounts in <Link className="underline" to="/admin/users">Users &amp; Roles</Link>.</p>
+    <p className="text-sm">Each invitation includes a single-use code valid for five minutes. Assign missing accounts in <Link className="underline" to="/admin/users">Users &amp; Roles</Link>.</p>
     <Button disabled={!eligible.length || working} onClick={()=>send(eligible)}>Send to all</Button>
     <ToastBanner tone="error" message={error}/>
     <div className="overflow-x-auto bg-white rounded-2xl shadow-soft"><table className="w-full text-sm text-left whitespace-nowrap">

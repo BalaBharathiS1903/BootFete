@@ -202,19 +202,19 @@ export default function EventLeadRegistrationsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="font-display font-extrabold text-2xl text-[#1E2432]">
-              {eventInfo ? `${eventInfo.title} · ₹${eventInfo.price} · Roster, Check-In & Finalists` : 'Event Roster'}
+              {eventInfo ? `${eventInfo.title} · Roster, Check-In & Finalists` : 'Event Roster'}
             </h1>
             <p className="text-xs text-[#525E72]">
               Review registrations, record venue check-in attendance, mark qualified finalists, or add manual entries.
             </p>
           </div>
-          <Button onClick={() => setShowManualModal(true)}>
+          <Button onClick={() => { setError(''); setShowManualModal(true); }}>
             <UserPlus className="w-4 h-4" /> + Add Manual Entry
           </Button>
         </div>
 
         <ToastBanner tone="success" message={toast} onClose={() => setToast('')} />
-        <ToastBanner tone="error" message={error} onClose={() => setError('')} />
+        {!showManualModal && <ToastBanner tone="error" message={error} onClose={() => setError('')} />}
 
         <div className="flex flex-wrap gap-1.5">
           {['ALL', 'PENDING', 'CONFIRMED', 'CHECKED_IN', 'FINALISTS', 'REJECTED', 'CANCELLED'].map((st) => (
@@ -263,8 +263,13 @@ export default function EventLeadRegistrationsPage() {
                           )}
                         </div>
                         <div className="text-[#525E72] mt-0.5">
-                          {r.department} · {r.year} · {r.email} · {r.phone} · #{r.source}
+                          {r.department}{r.shift && ' · ' + r.shift} · {r.year} · {r.email} · {r.phone} · #{r.source}
                         </div>
+                        {r.eventDetails?.map((item, i) => (
+                          <p key={i} className="mt-1 whitespace-pre-wrap break-words text-sm">
+                            <strong>{item.name} · Event Details</strong> {item.details}
+                          </p>
+                        ))}
                         {r.teamName && (
                           <div className="text-[#2E4A7D] font-semibold mt-1">
                             Team: {r.teamName} ({r.teamCode}) — {r.teamMembers?.length || 1} member(s)
@@ -382,8 +387,8 @@ export default function EventLeadRegistrationsPage() {
       <Modal
         open={Boolean(showManualModal && eventInfo)}
         onClose={() => setShowManualModal(false)}
-        title={`Manual Registration · ${eventInfo?.title || ''} · ₹${eventInfo?.price}`}
-        subtitle="Validated atomically against max 2 events, round clashes, and team rules."
+        title={`Manual Registration · ${eventInfo?.title || ''}`}
+        subtitle="Validated atomically against max 2 events per student, round clashes, and team rules."
         maxWidth="max-w-2xl"
       >
         <form onSubmit={handleManualSubmit} className="space-y-4">
@@ -449,6 +454,7 @@ export default function EventLeadRegistrationsPage() {
             </div>
           )}
 
+          <ToastBanner tone="error" message={error} onClose={() => setError('')} />
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="secondary" onClick={() => setShowManualModal(false)}>Cancel</Button>
             <Button type="submit" disabled={submittingManual}>

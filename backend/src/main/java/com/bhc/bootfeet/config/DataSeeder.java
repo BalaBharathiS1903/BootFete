@@ -7,12 +7,11 @@ import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDate;
-import java.time.LocalTime;
 import java.util.*;
 
 @Component
 public class DataSeeder implements CommandLineRunner {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(DataSeeder.class);
 
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -59,10 +58,11 @@ public class DataSeeder implements CommandLineRunner {
 
         seedAdmin();
 
-        Map<String, Venue> venues = seedVenues();
-        seedEventsWithRoundsAndStaff(venues);
+        seedProgram();
         importSources();
         importHeads();
+        eventRepository.flush();
+        log.info("Festival seeding complete");
     }
 
     private void importSources() {
@@ -121,151 +121,93 @@ public class DataSeeder implements CommandLineRunner {
         userRepository.save(admin);
     }
 
+    // Fixture identities belong on the server, outside the public schedule bundle.
+    private record Staff(String leadUsername, String leadName, String coordinator) {}
+    private static final Map<String, Staff> STAFF = Map.of(
+            "Debugging", new Staff("lead_debugging", "Pramoth Kumar K", "K. Mohamed Amanullah"),
+            "Web Design", new Staff("lead_webdesign", "Joash E", "Dr. Florence Deepa. A"),
+            "Quiz", new Staff("lead_quiz", "Arthi K", "Dr. B. Arputhamary"),
+            "AI Event", new Staff("lead_ai", "To be confirmed", "To be confirmed"),
+            "Software Contest", new Staff("lead_software", "Nithika M", "Dr. Pearly Charles"),
+            "Personality Contest", new Staff("lead_personality", "Benjamin Raj R", "Dr. P. Thangaraju"),
+            "Marketing", new Staff("lead_marketing", "Atchaya V", "Dr. H. B. Vincent Raj"),
+            "Connection", new Staff("lead_connection", "Anirudh", "Dr. M. S. Mythili"));
+
     private Map<String, Venue> seedVenues() {
-        record VenueSeed(String name, String building, int capacity) {}
-        List<VenueSeed> seeds = List.of(
-                new VenueSeed("CS Lab 4", "CS Block", 60),
-                new VenueSeed("CS 202", "CS Block", 60),
-                new VenueSeed("CS 203", "CS Block", 60),
-                new VenueSeed("CS 204", "CS Block", 60),
-                new VenueSeed("Multipurpose Auditorium", "Main Campus", 350),
-                new VenueSeed("GJ Block Seminar Hall", "GJ Block", 140)
-        );
-        Map<String, Venue> result = new LinkedHashMap<>();
-        for (VenueSeed vs : seeds) {
-            Venue venue = venueRepository.findByNameIgnoreCase(vs.name())
-                    .orElseGet(() -> {
-                        Venue v = new Venue();
-                        v.setName(vs.name());
-                        v.setBuilding(vs.building());
-                        v.setCapacity(vs.capacity());
-                        return venueRepository.save(v);
+        Map<String, Venue> venues = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (var seed : FestivalProgram.DAY.events()) {
+            for (var slot : seed.rounds()) {
+                String name = slot.venueName() == null ? "" : slot.venueName().strip();
+                if (name.isEmpty()) throw unresolvedVenue(seed, slot, null);
+                if (venues.containsKey(name)) continue;
+                try {
+                    Venue venue = venueRepository.findByNameIgnoreCase(name).orElseGet(() -> {
+                        Venue created = new Venue();
+                        created.setName(name);
+                        created.setCapacity(name.contains("Auditorium") ? 350 : 60);
+                        return venueRepository.saveAndFlush(created);
                     });
-            result.put(vs.name(), venue);
+                    venues.put(name, venue);
+                } catch (org.springframework.dao.DataAccessException ex) {
+                    throw unresolvedVenue(seed, slot, ex);
+                }
+            }
         }
-        return result;
+        return venues;
     }
 
-    private void seedEventsWithRoundsAndStaff(Map<String, Venue> venues) {
-        if (eventRepository.count() > 0) {
-            return;
-        }
+    private IllegalStateException unresolvedVenue(FestivalProgram.Seed seed, FestivalProgram.Slot slot, Throwable cause) {
+        return new IllegalStateException("Cannot resolve venue '" + slot.venueName() + "' for "
+                + seed.title() + " - " + seed.nickname() + " (" + slot.type().label() + ")", cause);
+    }
 
-        LocalDate festDate = LocalDate.of(2027, 1, 20);
-        String mapLink = "https://maps.google.com/?q=Bishop+Heber+College+Trichy";
+    private void seedProgram() {
+        Map<String, Venue> venues = seedVenues();
+        Map<FestivalProgram.Seed, Event> pending = new LinkedHashMap<>();
+        boolean empty = eventRepository.count() == 0;
         Role leadRole = roleRepository.findByName(RoleName.EVENT_HEAD).orElseThrow();
-
-        record RoundSeed(RoundType type, LocalTime start, LocalTime end, String venueName) {}
-        record EventSeed(
-                String title, String desc, String color, EventType type, int minTeam, int maxTeam,
-                String leadUsername, String leadName,
-                String coordName,
-                List<RoundSeed> rounds
-        ) {}
-
-        List<EventSeed> seeds = List.of(
-                new EventSeed("Debugging",
-                        "Track down tricky syntax, logic, and runtime bugs under timed competition.",
-                        "purple", EventType.INDIVIDUAL, 1, 1,
-                        "lead_debugging", "Pramoth Kumar K",
-                        "K. Mohamed Amanullah",
-                        List.of(
-                                new RoundSeed(RoundType.PRELIMS, LocalTime.of(10, 30), LocalTime.of(11, 0), "CS Lab 4"),
-                                new RoundSeed(RoundType.FINALS, LocalTime.of(11, 0), LocalTime.of(12, 0), "CS Lab 4")
-                        )),
-                new EventSeed("Web Design",
-                        "Craft responsive, modern web interfaces from a live creative prompt.",
-                        "purple", EventType.INDIVIDUAL, 1, 1,
-                        "lead_webdesign", "Joash E",
-                        "Dr. Florence Deepa. A",
-                        List.of(
-                                new RoundSeed(RoundType.PRELIMS, LocalTime.of(10, 30), LocalTime.of(11, 0), "CS Lab 4"),
-                                new RoundSeed(RoundType.FINALS, LocalTime.of(11, 0), LocalTime.of(12, 0), "CS Lab 4")
-                        )),
-                new EventSeed("Quiz",
-                        "Fast-paced tech and CS fundamentals quiz with prelims and auditorium stage finals.",
-                        "orange", EventType.TEAM, 2, 2,
-                        "lead_quiz", "Arthi K",
-                        "Dr. B. Arputhamary",
-                        List.of(
-                                new RoundSeed(RoundType.PRELIMS, LocalTime.of(10, 30), LocalTime.of(11, 0), "CS 202"),
-                                new RoundSeed(RoundType.FINALS, LocalTime.of(13, 30), LocalTime.of(14, 30), "Multipurpose Auditorium")
-                        )),
-                new EventSeed("AI Event",
-                        "Next-generation AI challenge combining prompt engineering and smart automation.",
-                        "orange", EventType.INDIVIDUAL, 1, 1,
-                        "lead_ai", "To be confirmed",
-                        "To be confirmed",
-                        List.of(
-                                new RoundSeed(RoundType.PRELIMS, LocalTime.of(10, 30), LocalTime.of(11, 0), "Multipurpose Auditorium")
-                        )),
-                new EventSeed("Software Contest",
-                        "Build and demonstrate working software solutions to real-world problem statements.",
-                        "cyan", EventType.TEAM, 2, 3,
-                        "lead_software", "Nithika M",
-                        "Dr. Pearly Charles",
-                        List.of(
-                                new RoundSeed(RoundType.PRELIMS, LocalTime.of(12, 0), LocalTime.of(12, 30), "CS Lab 4"),
-                                new RoundSeed(RoundType.FINALS, LocalTime.of(14, 30), LocalTime.of(15, 20), "CS Lab 4")
-                        )),
-                new EventSeed("Personality Contest",
-                        "Showcase communication, leadership, stage presence, and rapid Q&A confidence.",
-                        "cyan", EventType.INDIVIDUAL, 1, 1,
-                        "lead_personality", "Benjamin Raj R",
-                        "Dr. P. Thangaraju",
-                        List.of(
-                                new RoundSeed(RoundType.PRELIMS, LocalTime.of(12, 0), LocalTime.of(12, 30), "CS 204"),
-                                new RoundSeed(RoundType.FINALS, LocalTime.of(14, 30), LocalTime.of(15, 20), "Multipurpose Auditorium")
-                        )),
-                new EventSeed("Marketing",
-                        "Pitch innovative tech product campaigns, branding ideas, and market strategies.",
-                        "yellow", EventType.TEAM, 2, 4,
-                        "lead_marketing", "Atchaya V",
-                        "Dr. H. B. Vincent Raj",
-                        List.of(
-                                new RoundSeed(RoundType.PRELIMS, LocalTime.of(12, 0), LocalTime.of(12, 30), "CS 202"),
-                                new RoundSeed(RoundType.FINALS, LocalTime.of(15, 20), LocalTime.of(16, 10), "Multipurpose Auditorium")
-                        )),
-                new EventSeed("Connection",
-                        "Connect visual clues, tech terms, and lateral-thinking puzzles with your team.",
-                        "yellow", EventType.TEAM, 2, 3,
-                        "lead_connection", "Anirudh",
-                        "Dr. M. S. Mythili",
-                        List.of(
-                                new RoundSeed(RoundType.PRELIMS, LocalTime.of(12, 0), LocalTime.of(12, 30), "CS 203"),
-                                new RoundSeed(RoundType.FINALS, LocalTime.of(14, 30), LocalTime.of(15, 20), "GJ Block Seminar Hall")
-                        ))
-        );
-
-
-        for (EventSeed es : seeds) {
-
-            Event event = new Event();
-            event.setTitle(es.title());
-            event.setDescription(es.desc());
-            event.setCategoryColor(es.color());
-            event.setMapLink(mapLink);
-            event.setEventType(es.type());
-            event.setMinTeamSize(es.minTeam());
-            event.setMaxTeamSize(es.maxTeam());
-            if (testUsers() && !List.of("AI Event","Connection").contains(es.title())) {
-                event.setEventHead(testUser(es.leadUsername(),es.leadName(),leadRole));
+        for (var seed : FestivalProgram.DAY.events()) {
+            // V22 added nicknames to existing installations, including events with saved schedules.
+            Event event = empty ? new Event() : eventRepository.findByTitleIgnoreCase(seed.title())
+                    .flatMap(found -> eventRepository.findLockedById(found.getId())).orElse(null);
+            if (event == null || event.getNickname() != null) continue;
+            if (empty) {
+                event.setTitle(seed.title());
+                event.setDescription(seed.desc());
+                event.setCategoryColor(seed.color());
+                event.setMapLink("https://maps.google.com/?q=Bishop+Heber+College+Trichy");
+                event.setEventType(seed.type());
+                event.setMinTeamSize(seed.minTeam());
+                event.setMaxTeamSize(seed.maxTeam());
+                Staff staff = STAFF.get(seed.title());
+                if (staff != null) {
+                    if (testUsers() && !List.of("AI Event","Connection").contains(seed.title())) {
+                        event.setEventHead(testUser(staff.leadUsername(), staff.leadName(), leadRole));
+                    }
+                    event.setStaffCoordinatorName(staff.coordinator());
+                }
             }
-            event.setStaffCoordinatorName(es.coordName());
-            event.setOpen(true);
+            event.setNickname(seed.nickname());
+            event = eventRepository.save(event);
+            if (event.getRounds().isEmpty()) pending.put(seed, event);
+        }
+        eventRepository.flush();
 
-            for (RoundSeed rs : es.rounds()) {
+        // No lookups while constructing rounds. Only attach fully populated children.
+        pending.forEach((seed, event) -> {
+            for (var slot : seed.rounds()) {
+                Venue venue = venues.get(slot.venueName().strip());
+                if (venue == null || venue.getId() == null) throw unresolvedVenue(seed, slot, null);
                 Round round = new Round();
+                round.setVenue(venue);
                 round.setEvent(event);
-                round.setRoundType(rs.type());
-                round.setRoundDate(festDate);
-                round.setStartTime(rs.start());
-                round.setEndTime(rs.end());
-                round.setVenue(venues.get(rs.venueName()));
+                round.setRoundType(slot.type());
+                round.setRoundDate(FestivalProgram.DAY.date());
+                round.setStartTime(slot.start());
+                round.setEndTime(slot.end());
                 event.getRounds().add(round);
             }
-            eventRepository.save(event);
-        }
+        });
     }
 
     private User testUser(String username,String name,Role role) {

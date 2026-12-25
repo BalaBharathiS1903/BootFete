@@ -17,7 +17,7 @@ public class OpenApiConfig implements WebMvcConfigurer {
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
         // Only the UI library is public. The specification is under /api/admin.
         registry.addResourceHandler("/api/public/swagger-assets/**")
-                .addResourceLocations("classpath:/META-INF/resources/webjars/swagger-ui/5.17.14/");
+                .addResourceLocations("classpath:/META-INF/resources/webjars/swagger-ui/5.36.0/");
     }
 
     @Bean

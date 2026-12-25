@@ -21,6 +21,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -129,6 +130,12 @@ public class GlobalExceptionHandler {
         return ResponseEntity
                 .status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(Map.of("error", "Database service temporarily unavailable"));
+    }
+
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public void handleUnusableResponse(AsyncRequestNotUsableException ex) {
+        // The servlet output stream is closed. Trying to serialize a JSON error will fail again.
+        log.debug("Response stream unavailable", ex);
     }
 
     @ExceptionHandler(Exception.class)

@@ -1,3 +1,4 @@
+import EventWordmark from './EventWordmark';
 import { useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowUpRight, Menu, X } from 'lucide-react';
@@ -31,13 +32,10 @@ export default function Navbar() {
         <div className="flex items-center justify-between h-16">
           <Link to="/" className="flex items-center gap-2.5 font-display font-bold text-[#1E2432]">
             <BootfeetLogo className="w-9 h-12" />
-            <span className="text-base tracking-tight">BOOTFETE</span>
-            <span className="hidden sm:inline text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#DFE5EF] text-[#363D4E]">
-              2027
-            </span>
+            <EventWordmark className="text-xl" />
           </Link>
 
-          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-1.5 text-xs font-semibold">
+          <nav aria-label="Primary navigation" className="hidden min-[880px]:flex items-center gap-1.5 text-xs font-semibold">
             {[
               { to: '/', label: 'Home' },
               { to: '/events', label: 'Events' },
@@ -58,7 +56,7 @@ export default function Navbar() {
             ))}
           </nav>
 
-          <div className="hidden md:flex items-center gap-2">
+          <div className="hidden min-[880px]:flex items-center gap-2">
             <Link
               to={token ? getRoleHomePath(role) : '/login'}
               className="px-4 py-2 rounded-full bg-white border border-[#DCE3EE] text-xs font-semibold text-[#1E2432] hover:bg-[#F4F7FC] transition"
@@ -77,7 +75,7 @@ export default function Navbar() {
             ref={menuButton}
             type="button"
             onClick={() => setOpen((o) => !o)}
-            className="md:hidden p-3 rounded-full text-[#1E2432] hover:bg-[#F4F7FC]"
+            className="min-[880px]:hidden p-3 rounded-full text-[#1E2432] hover:bg-[#F4F7FC]"
             aria-label="Toggle Menu"
             aria-expanded={open}
             aria-controls="mobile-navigation"
@@ -89,7 +87,7 @@ export default function Navbar() {
         <nav
           id="mobile-navigation"
           aria-label="Mobile navigation"
-          className={`${open ? 'flex' : 'hidden'} menu-panel absolute inset-x-4 top-full md:hidden max-h-[calc(100dvh-5rem)] overflow-y-auto mt-2 p-4 rounded-[24px] bg-white border border-[#E2E8F0] shadow-frame flex-col gap-1 text-sm font-semibold [&>a]:min-h-11 [&>a]:flex [&>a]:items-center`}
+          className={`${open ? 'flex' : 'hidden'} menu-panel absolute inset-x-4 top-full min-[880px]:hidden max-h-[calc(100dvh-5rem)] overflow-y-auto mt-2 p-4 rounded-[24px] bg-white border border-[#E2E8F0] shadow-frame flex-col gap-1 text-sm font-semibold [&>a]:min-h-11 [&>a]:flex [&>a]:items-center`}
         >
             <Link to="/" onClick={() => setOpen(false)} className="py-2 px-3 rounded-full hover:bg-[#F4F7FC]">
               Home

@@ -18,12 +18,12 @@ import java.util.*;
 public class CompetitionService {
     public record Scores(@Min(0) Integer prelims, @Min(0) Integer finals, @Min(1) Integer place,
                          @NotNull Long version) {}
-    public record Entry(Long id, String code, String name, Scores scores) {}
-    public record Rank(int rank, String name, int score) {}
+    public record Entry(Long id, String code, String name, String teamCode, Scores scores) {}
+    public record Rank(int rank, String name, String teamCode, int score) {}
     public record Board(String title, List<Rank> rows) {}
-    public record Winner(int place, String name) {}
+    public record Winner(int place, String name, String teamCode) {}
     public record Overview(LocalDateTime completedAt, List<Entry> entries, List<Board> boards, List<Winner> winners) {}
-    private record Points(String name, int score) {}
+    private record Points(String name, String teamCode, int score) {}
 
     private final EventRepository events;
     private final RegistrationRepository registrations;
@@ -68,7 +68,7 @@ public class CompetitionService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Registration unavailable"));
         if (entry.getStatus() != RegistrationStatus.CONFIRMED) throw conflict("Only confirmed registrations can be scored");
         if (!Objects.equals(entry.getVersion(), score.version())) throw conflict("Results have changed. Refresh before saving.");
-        var types = event.getRounds().stream().map(Round::getRoundType).toList();
+        var types = event.getRounds().stream().flatMap(r -> r.getRoundType().scoringRounds().stream()).toList();
         if ((score.prelims() != null && !types.contains(RoundType.PRELIMS))
                 || (score.finals() != null && !types.contains(RoundType.FINALS))) {
             throw conflict("This round is not scheduled for the event");
@@ -116,18 +116,19 @@ public class CompetitionService {
             for (Registration r : registrations.findByEventIdOrderByCreatedAtDesc(id)) {
                 if (r.getStatus() != RegistrationStatus.CONFIRMED) continue;
                 String name = r.getTeam() == null ? r.getStudent().getName() : r.getTeam().getTeamName();
-                entries.add(new Entry(r.getId(), r.getRegistrationCode(), name,
+                String teamCode = participant || r.getTeam() == null ? null : r.getTeam().getTeamCode();
+                entries.add(new Entry(r.getId(), r.getRegistrationCode(), name, teamCode,
                         new Scores(r.getPrelimsScore(), r.getFinalsScore(), r.getWinnerPlace(), r.getVersion())));
-                if (r.getWinnerPlace() != null) winners.add(new Winner(r.getWinnerPlace(), name));
+                if (r.getWinnerPlace() != null) winners.add(new Winner(r.getWinnerPlace(), name, teamCode));
             }
             winners.sort(Comparator.comparingInt(Winner::place));
-            for (Round round : event.getRounds()) {
+            for (RoundType type : event.getRounds().stream().flatMap(r -> r.getRoundType().scoringRounds().stream()).distinct().toList()) {
                 List<Points> points = new ArrayList<>();
                 for (Entry entry : entries) {
-                    Integer score = round.getRoundType() == RoundType.PRELIMS ? entry.scores().prelims() : entry.scores().finals();
-                    if (score != null) points.add(new Points(entry.name(), score));
+                    Integer score = type == RoundType.PRELIMS ? entry.scores().prelims() : entry.scores().finals();
+                    if (score != null) points.add(new Points(entry.name(), entry.teamCode(), score));
                 }
-                if (!points.isEmpty()) boards.add(rank(round.getRoundType().name(), points));
+                if (!points.isEmpty()) boards.add(rank(type.label(), points));
             }
         }
         for (ExamTest test : tests.findByEventIdInOrderByCreatedAtDesc(List.of(id))) {
@@ -135,7 +136,7 @@ public class CompetitionService {
             List<Points> points = new ArrayList<>();
             for (Result r : results.findByTestIdOrderByScoreDescCreatedAtAsc(test.getId())) {
                 if (r.isPassed() != null && !"DISQUALIFIED".equals(r.getAttempt().getStatus())) {
-                    points.add(new Points(r.getStudent().getName(), r.getScore()));
+                    points.add(new Points(r.getStudent().getName(), null, r.getScore()));
                 }
             }
             if (!points.isEmpty()) boards.add(rank(test.getTitle(), points));
@@ -150,7 +151,7 @@ public class CompetitionService {
         for (int i = 0; i < points.size(); i++) {
             Points current = points.get(i);
             if (i == 0 || current.score() != points.get(i - 1).score()) place = i + 1;
-            rows.add(new Rank(place, current.name(), current.score()));
+            rows.add(new Rank(place, current.name(), current.teamCode(), current.score()));
         }
         return new Board(title, rows);
     }

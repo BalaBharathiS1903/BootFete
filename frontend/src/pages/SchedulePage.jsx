@@ -5,7 +5,7 @@ import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
 import ScheduleSection from '../components/landing/ScheduleSection';
 import client from '../api/client';
-import { formatTime12 } from '../data/eventConfig';
+import { roundLabel, formatTime12 } from '../data/eventConfig';
 import { DataTable, TagChip } from '../components/ui';
 
 export default function SchedulePage() {
@@ -72,12 +72,12 @@ export default function SchedulePage() {
                 },
                 {
                   key: 'slots',
-                  label: 'Scheduled Prelims & Finals',
+                  label: 'Scheduled Prelims & Mains',
                   render: (row) => (
                     <div className="flex flex-wrap gap-2">
                       {row.slots.map((r) => (
                         <TagChip key={r.roundId} tone={r.roundType === 'PRELIMS' ? 'info' : 'success'}>
-                          <strong>{r.eventTitle} · ₹{r.price ?? 150}</strong> · {r.roundType} ({formatTime12(r.startTime)}–{formatTime12(r.endTime)})
+                          <strong>{r.eventTitle}</strong> · {roundLabel(r.roundType)} ({formatTime12(r.startTime)}–{formatTime12(r.endTime)})
                         </TagChip>
                       ))}
                     </div>

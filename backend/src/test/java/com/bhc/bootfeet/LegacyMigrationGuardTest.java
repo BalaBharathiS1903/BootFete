@@ -11,6 +11,25 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class LegacyMigrationGuardTest {
     @Test
+    void deliveryUpgradePreservesReceiptsAndBlocksAmbiguousKeys() {
+        var source = new DriverManagerDataSource(
+                "jdbc:h2:mem:delivery_upgrade;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1", "sa", "");
+        Flyway.configure().dataSource(source).target("23").load().migrate();
+        var db = new JdbcTemplate(source);
+        for (String key : java.util.List.of("same", "mixed")) {
+            for (int event = 1; event <= 2; event++) {
+                db.update("INSERT INTO form_delivery_receipts(delivery_id,event_id,payload_hash) VALUES (?,?,?)",
+                        key, event, ("mixed".equals(key) && event == 2 ? "b" : "a").repeat(64));
+            }
+        }
+        Flyway.configure().dataSource(source).load().migrate();
+        assertEquals(4, db.queryForObject("SELECT COUNT(*) FROM form_delivery_receipts", Integer.class));
+        String query = "SELECT TRIM(payload_hash) FROM form_delivery_keys WHERE delivery_id=?";
+        assertEquals("a".repeat(64), db.queryForObject(query, String.class, "same"));
+        assertEquals("ambiguous", db.queryForObject(query, String.class, "mixed"));
+    }
+
+    @Test
     void v14PreservesExistingRegistrationsAndEnforcesUniquePlacesWithinEachEvent() {
         var source = new DriverManagerDataSource(
                 "jdbc:h2:mem:v14_upgrade;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1", "sa", "");

@@ -65,7 +65,13 @@ export function getRoleHomePath(role) {
 
 export function formatApiError(err, fallback = 'Something went wrong. Please try again.') {
   const data = err?.response?.data;
-  if (!data) return err?.message || fallback;
+  if (err?.response?.status >= 500) {
+    if (err.config?.url?.startsWith('/api/public/') && typeof data?.error === 'string' &&
+        data.error.length <= 160 && !/[\r\n]/.test(data.error)) return data.error;
+    return 'The server could not complete this request. Please try again.';
+  }
+  if (err?.response?.status === 403) return 'You do not have permission to perform this action.';
+  if (!data) return err?.request ? 'Unable to reach the server. Check your connection and retry.' : fallback;
   if (data.fields && typeof data.fields === 'object') {
     const details = Object.entries(data.fields)
       .map(([k, v]) => `${k}: ${v}`)
@@ -88,6 +94,7 @@ api.interceptors.request.use((config) => {
   const url = config.url || '';
   const normalized = url.startsWith('/api') ? url : `/api${url}`;
   const isLoginEndpoint =
+    normalized === '/api/auth/send-otp' || normalized === '/api/auth/verify-otp' ||
     normalized === '/api/auth/otp' || normalized === '/api/auth/login' || normalized === '/api/admin/auth/login';
   const needsAuth =
     !isLoginEndpoint &&

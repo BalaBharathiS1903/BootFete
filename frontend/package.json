@@ -4,16 +4,25 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "postinstall": "npm ci --prefix otp-ui && npm run build --prefix otp-ui",
+    "predev": "npm run build --prefix otp-ui",
+    "prebuild": "npm run build --prefix otp-ui",
     "dev": "vite",
     "test": "node --test",
     "build": "vite build",
     "preview": "vite preview",
-    "lint": "eslint src",
+    "lint": "eslint src otp-ui/Login.jsx",
     "typecheck": "tsc --noEmit",
     "jest": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand --testMatch \"**/qa/*.jest.mjs\"",
-    "e2e": "playwright test qa/portal.spec.js --workers=1"
+    "e2e": "playwright test qa/portal.spec.js --workers=1",
+    "format:check": "eslint src otp-ui/Login.jsx --rule \"no-trailing-spaces:error\" --rule \"eol-last:error\""
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
+    "@fontsource/anton": "^5.3.1",
+    "@heroui/react": "^2.7.11",
+    "@paper-design/shaders-react": "^0.0.84",
     "axios": "^1.7.7",
     "framer-motion": "^11.11.17",
     "lucide-react": "^0.460.0",
@@ -37,5 +46,23 @@
     "tailwindcss": "^3.4.15",
     "typescript": "^5.9.3",
     "vite": "7.3.8"
+  },
+  "overrides": {
+    "@jest/reporters": {
+      "glob": "14.0.6"
+    },
+    "jest-config": {
+      "glob": "14.0.6"
+    },
+    "jest-runtime": {
+      "glob": "14.0.6"
+    },
+    "test-exclude": {
+      "glob": "14.0.6",
+      "minimatch": "11.0.21"
+    },
+    "glob@14.0.6": {
+      "minimatch": "11.0.21"
+    }
   }
 }

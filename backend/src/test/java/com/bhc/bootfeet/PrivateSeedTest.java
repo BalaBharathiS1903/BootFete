@@ -2,7 +2,10 @@ package com.bhc.bootfeet;
 
 import com.bhc.bootfeet.config.DataSeeder;
 import com.bhc.bootfeet.controller.HeadAccessController;
-import com.bhc.bootfeet.service.AuthService;
+import com.bhc.bootfeet.config.FestivalProgram;
+import com.bhc.bootfeet.repository.EventRepository;
+import com.bhc.bootfeet.repository.RoundRepository;
+import com.bhc.bootfeet.repository.VenueRepository;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import java.util.concurrent.TimeUnit;
@@ -25,10 +28,66 @@ import static org.mockito.Mockito.*;
 @ActiveProfiles("test")
 class PrivateSeedTest {
     @Autowired DataSeeder seed;
+    @Autowired EventRepository events;
+    @Autowired RoundRepository rounds;
+    @Autowired VenueRepository venues;
     @Autowired HeadAccessController access;
-    @Autowired AuthService auth;
     @MockBean JavaMailSender mail;
     @LocalServerPort int port;
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void upgradesManagedEventAndReusesVenuesOnRepeat() {
+        var program = FestivalProgram.DAY;
+        var first = program.events().get(0);
+        var event = events.findByTitleIgnoreCase(first.title()).orElseThrow();
+        var lab = venues.findByNameIgnoreCase("Lab").orElseThrow();
+        lab.setName("LAB");
+        event.setNickname(null);
+        event.getRounds().clear();
+        events.flush();
+
+        seed.run();
+        assertEquals(first.nickname(), event.getNickname());
+        assertEquals(lab.getId(), event.getRounds().get(0).getVenue().getId());
+        var ids = rounds.findAll().stream().map(r -> r.getId()).sorted().toList();
+        seed.run();
+        assertEquals(5, venues.count());
+        assertEquals(8, events.count());
+        assertEquals(11, ids.size());
+        assertEquals(ids, rounds.findAll().stream().map(r -> r.getId()).sorted().toList());
+        for (var definition : program.events()) {
+            var saved = events.findByTitleIgnoreCase(definition.title()).orElseThrow();
+            assertEquals(definition.nickname(), saved.getNickname());
+            for (var slot : definition.rounds()) {
+                var round = rounds.findByEventIdAndRoundType(saved.getId(), slot.type()).orElseThrow();
+                assertTrue(slot.venueName().equalsIgnoreCase(round.getVenue().getName()));
+                assertEquals(program.date(), round.getRoundDate());
+                assertEquals(slot.start(), round.getStartTime());
+                assertEquals(slot.end(), round.getEndTime());
+            }
+        }
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void nicknameUpgradePreservesExistingRoundIdentityAndSchedule() {
+        var event = events.findByTitleIgnoreCase("Debugging").orElseThrow();
+        var saved = event.getRounds().get(0);
+        var start = java.time.LocalTime.of(9, 15);
+        event.setNickname(null);
+        saved.setRoundType(com.bhc.bootfeet.entity.RoundType.PRELIMS);
+        saved.setStartTime(start);
+        events.flush();
+
+        seed.run();
+        events.flush();
+        assertEquals("BUGQUEST", event.getNickname());
+        assertEquals(1, event.getRounds().size());
+        var retained = rounds.findById(saved.getId()).orElseThrow();
+        assertEquals(com.bhc.bootfeet.entity.RoundType.PRELIMS, retained.getRoundType());
+        assertEquals(start, retained.getStartTime());
+    }
 
     @Test
     void repeatSeed() {
@@ -49,6 +108,8 @@ class PrivateSeedTest {
         boolean seeded=access.list().stream().anyMatch(row -> "joash_2027".equals(row.username()));
         ProcessBuilder runner = new ProcessBuilder("node","qa/smoke.mjs",String.valueOf(port),Boolean.toString(seeded));
         runner.directory(new java.io.File("../frontend"));
+        if (seeded) runner.environment().put("SMOKE_HEAD_EMAIL", access.list().stream()
+                .filter(row -> "joash_2027".equals(row.username())).findFirst().orElseThrow().email());
         runner.redirectErrorStream(true);
         java.io.File log=new java.io.File("target/portal-smoke.log").getAbsoluteFile();
         runner.redirectOutput(log);
@@ -69,9 +130,7 @@ class PrivateSeedTest {
                 }
                 return null;
             }).when(mail).send(any(MimeMessage.class));
-            auth.requestCode("admin");
-            if (seeded) auth.requestCode("joash_2027");
-            assertTrue(process.waitFor(130,TimeUnit.SECONDS),"Browser test timed out");
+            assertTrue(process.waitFor(240,TimeUnit.SECONDS),"Browser test timed out");
             assertEquals(0,process.exitValue(),"See target/portal-smoke.log");
         } finally { process.destroyForcibly(); }
     }

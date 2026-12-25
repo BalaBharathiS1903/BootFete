@@ -17,7 +17,7 @@ test('send the OTP session only to protected endpoints', async () => {
     const response = await client.get(url, { adapter: async config => ({ config, data:null, status:200, statusText:'OK', headers:{} }) });
     assert.equal(response.config.headers.Authorization, 'Bearer replacement');
   }
-  for (const url of ['/api/auth/otp', '/api/auth/login', '/api/admin/auth/login', '/api/public/events']) {
+  for (const url of ['/api/auth/send-otp', '/api/auth/verify-otp', '/api/auth/otp', '/api/auth/login', '/api/admin/auth/login', '/api/public/events']) {
     const response = await client.get(url, { adapter: async config => ({ config, data:null, status:200, statusText:'OK', headers:{} }) });
     assert.equal(response.config.headers.Authorization, undefined);
   }
@@ -31,6 +31,12 @@ test('forbidden retains the session and unauthorized redirects to admin login', 
     assert.equal(getStoredToken(), status === 403 ? 'old' : '');
   }
   assert.equal(window.location.href, '/admin/login');
+});
+
+test('hide server diagnostics and explain network failures', () => {
+  assert.doesNotMatch(formatApiError({response:{status:500,data:{message:'private stack trace'}}}), /private/);
+  assert.match(formatApiError({request:{}}), /connection/);
+  assert.match(formatApiError({response:{status:403}}), /permission/);
 });
 
 test('preserve server validation details and role destinations', () => {

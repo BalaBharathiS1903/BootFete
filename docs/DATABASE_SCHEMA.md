@@ -40,7 +40,7 @@ erDiagram
 | Table | Purpose & Key Constraints |
 |---|---|
 | `roles`, `users` | Role-based accounts (`ADMIN`, `EVENT_HEAD`, `STUDENT`), `full_name`, `department`, `staff_code`, `phone`, `token_version` (JWT logout/revocation), `otp_hash`, expiry, error count, request time, delivery state and active state. Historical password columns are unused. |
-| `venues` | Campus rooms & halls (`name` UNIQUE, `building`, `capacity`). Seeded with `CS Lab 4`, `CS 202`, `CS 203`, `CS 204`, `Multipurpose Auditorium`, `GJ Block Seminar Hall`. |
+| `venues` | Campus rooms & halls (`name` UNIQUE, `building`, `capacity`). Seeded from the venue names in `festival.json`. |
 | `events` | 8 seeded fest events (editable by Admin). Fields: `title` (UNIQUE), `event_type` (`INDIVIDUAL`/`TEAM`), `min_team_size`, `max_team_size`, `is_open`, `event_lead_user_id` (UNIQUE 1:1), `staff_coordinator_name` (display text), `price` (integer INR, default 150). |
 | `rounds` | Event rounds (`PRELIMS`, `FINALS`). Fields: `event_id`, `round_type`, `round_date`, `start_time`, `end_time`, `venue_id`. `UNIQUE(event_id, round_type)` + composite index `idx_rounds_venue_date`. |
 | `students` | Participant master identity keyed by `register_no` (UNIQUE) and `email` (UNIQUE), linked to a provisional or confirmed user. Students, messages and teams support archival. |

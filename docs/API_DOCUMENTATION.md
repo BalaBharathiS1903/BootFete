@@ -10,7 +10,7 @@ All protected endpoints accept `Authorization: Bearer <JWT>`. Roles enforced str
 |---|---|---|---|
 | `GET` | `/api/public/events` | — | List of open events with rounds, venues, team sizes, and active counts. |
 | `GET` | `/api/public/schedule` | — | `{ festDate, lunchBreak, rounds, venues }` cached in Redis (`schedule` cache). |
-| `POST` | `/api/public/registrations` | `{ name, registerNo, college, department, year, email, phone, eventIds, teamName?, teamCode?, members? }` | Runs `RegistrationValidationService` atomically; creates `PENDING` registrations + returns `{ registrations, teamCode, teamAccessToken, teamPagePath }`. Conflict HTTP `409` messages: `"Already registered for this event"`, `"Maximum 2 events allowed"`, `"<Name> clashes with <Event> (10:30-11:00)"`. |
+| `POST` | `/api/public/registrations` | `{ name, registerNo, college, department, year, email, phone, eventIds, teamName?, teamCode?, members? }` | Runs `RegistrationValidationService` atomically; creates `PENDING` registrations + returns `{ registrations, teamCode, teamAccessToken, teamPagePath }`. Conflict HTTP `409` messages: `"Already registered for this event"`, `"Maximum 2 events allowed"`, `"<Name> clashes with <Event> (10:30-11:45)"`. |
 | `POST` | `/api/public/registrations/history` | `{ email, registerNo }` | Returns participant registrations, round venues/timings, confirmation status and finalist flag. The receipt holds the private team link. |
 | `GET` | `/api/public/teams/{accessToken}` | — | Bearer-link Team Lead workspace (`members`, `registrations`, `messages`) with zero login required. |
 
@@ -18,6 +18,8 @@ All protected endpoints accept `Authorization: Bearer <JWT>`. Roles enforced str
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
+| `POST` | `/api/auth/send-otp` | Public | Send `{ email }`. The response is identical for unknown addresses. Resend after 30 seconds. All send routes share a limit of 30 requests per IP in 10 minutes. The Compose deployment trusts the nginx IP header only on its private backend network. Keep APP_AUTH_TRUST_NGINX disabled for directly reachable servers. |
+| `POST` | `/api/auth/verify-otp` | Public | Exchange `{ email, otp }` for a JWT. Codes expire in five minutes. Five wrong attempts lock verification for 15 minutes. |
 | `POST` | `/api/auth/login` | Public | Exchange `{ username, otp }` for `{ token, username, role, userId }`. |
 | `POST` | `/api/admin/auth/login` | Public | Dedicated Admin sign-in endpoint. |
 | `POST` | `/api/auth/logout` | Authenticated | Increments `token_version` so existing JWT tokens are invalidated immediately. |
@@ -59,9 +61,12 @@ Strictly scoped to the authenticated Event Head's **single assigned event** (`40
 
 ## 7. Admin Control API (`/api/admin`, Role: `ADMIN`)
 
-The event editor sends `staffCoordinatorName` as plain text, `eventHeadUserId` as a nullable account assignment and `price` as a nonnegative whole number of rupees, default 150. User creation is limited to EVENT_HEAD. Omit username to allocate a User ID automatically. ADMIN_EMAIL controls the sole administrator.
+The event editor sends `staffCoordinatorName` as plain text, `eventHeadUserId` as a nullable account assignment and `price` as 150 when supplied. This represents the one-time registration cost per participant across all events. The API does not process or verify payments. User creation is limited to EVENT_HEAD. Omit username to allocate a User ID automatically. ADMIN_EMAIL controls the sole administrator.
 
-- `GET /api/admin/dashboard`, `GET /api/admin/analytics`
+- `GET /api/admin/dashboard` includes non-archived team and student totals, confirmed participant check-ins, the latest five registration summaries and the existing event counts. `GET /api/admin/analytics` is unchanged.
+- `GET /api/admin/registrations?view=teams` returns non-archived team rosters and event statuses without contact details or team access tokens. Omit the view parameter for the existing paginated registration list.
+- `GET /api/admin/students` adds structured `participation` records with event name, team code, status and check-in flag.
+- `PATCH /api/admin/registrations/{id}/check-in` accepts a boolean `checkedIn`. Repeating the current state returns 409. This action applies to all confirmed members of the registration.
 - **Events & Venues:** `GET|POST /api/admin/events`, `PUT|DELETE /api/admin/events/{id}`, `PATCH /api/admin/events/{id}/toggle`, `GET /api/admin/events/venue-warnings`, `GET|POST|PUT|DELETE /api/admin/venues/{id?}`
 - **Registrations & Overrides:** `GET|POST /api/admin/registrations`, `PATCH /api/admin/registrations/{id}/confirm`, `PATCH /api/admin/registrations/{id}/override` (`{ targetStatus, reason }`), `PATCH /api/admin/registrations/{id}/qualify`, `GET /api/admin/registrations/export`
 - **Imports & Conflicts:** `GET /api/admin/conflicts`, `POST /api/admin/conflicts/{id}/resolve` (`{ action: RETRY|OVERRIDE|DISMISS, reason? }`), `POST /api/admin/import/csv`, `POST /api/admin/import/google-sheet`

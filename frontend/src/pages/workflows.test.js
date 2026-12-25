@@ -12,14 +12,18 @@ test('only active questions are submitted and identical labels stay separate per
   assert.deepEqual(registrationAnswers([2], fields, answers), { 2: { Topic: 'Film', Notes: '' } });
 });
 
-test('event selection blocks mixed types and clashes, but allows back-to-back rounds', () => {
+test('team and solo selections share the same event limit and time checks', () => {
   const solo = (startTime, endTime) => ({
     eventType: 'INDIVIDUAL', rounds: [{ roundDate: '2027-01-20', startTime, endTime }],
   });
-  const first = solo('09:00', '10:00');
-  assert.match(selectionError([first], { eventType: 'TEAM' }), /separately/);
-  assert.match(selectionError([first], solo('09:45', '11:00')), /Clashes with another event at 09:00/);
-  assert.equal(selectionError([first], solo('10:00', '11:00')), '');
+  const first = { ...solo('10:30', '11:45:00'), id: 1, title: 'Debugging - BUGQUEST' };
+  const team = { ...solo('11:45', '13:00'), id: 2, eventType: 'TEAM' };
+  assert.equal(selectionError([first], team), '');
+  assert.equal(selectionError([], first, [team]), '');
+  assert.equal(selectionError([], team, [team]), 'Already registered for this event');
+  assert.equal(selectionError([first], { id: 3 }, [team]), 'Maximum 2 events allowed');
+  assert.equal(selectionError([first], solo('11:44:59', '13:00')), 'Time clash with Debugging - BUGQUEST (10:30-11:45)');
+  assert.equal(selectionError([first], solo('11:45', '13:00')), '');
 });
 
 const live = { title: 'Final', description: '', eventId: 1, questionBankId: 3, testMode: 'LIVE',
@@ -43,5 +47,24 @@ test('only unscheduled practice can start on creation', () => {
     const scheduled = examRequest({ ...mode, examDate: '2027-01-20', scheduledStartTime: '13:15' });
     assert.equal(scheduled.active, false);
     assert.equal(scheduled.scheduledStartAt, '2027-01-20T13:15:00');
+  }
+});
+
+test('the published program has eleven slots and exactly the expected conflicts', async () => {
+  const { EVENT_SHOWCASE, FEST_META } = await import('../data/eventConfig.js');
+  assert.equal(FEST_META.time, '10:30 AM – 4:15 PM');
+  assert.equal(FEST_META.lunchBreak, '1:00 PM – 2:00 PM');
+  assert.equal(EVENT_SHOWCASE.flatMap(e => e.rounds).length, 11);
+  const groups = [
+    ['BUGQUEST', 'CODEFLUX', 'ADSPARK'],
+    ['WEBORA', 'GENIX', 'QUBIX', 'PERSONIA'],
+    ['QUBIX', 'LINKTRON'],
+  ];
+  for (const a of EVENT_SHOWCASE) {
+    assert.ok(a.title.endsWith(' - ' + a.nickname));
+    for (const b of EVENT_SHOWCASE.filter(e => e.id !== a.id)) {
+      const clash = groups.some(g => g.includes(a.nickname) && g.includes(b.nickname));
+      assert.equal(Boolean(selectionError([a], b)), clash, a.title + ' / ' + b.title);
+    }
   }
 });

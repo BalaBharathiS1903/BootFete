@@ -6,6 +6,10 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "registrations")
 public class Registration {
+    @Column(name = "department_shift", length = 10)
+    private String departmentShift;
+    public String getDepartmentShift() { return departmentShift; }
+    public void setDepartmentShift(String value) { departmentShift = value; }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

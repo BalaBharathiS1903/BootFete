@@ -1,0 +1,1085 @@
+# BOOTFETE 2027 engineering audit
+
+Local working tree reviewed 21–22 December 2026 on branch `codex/agentix-otp`. This assessment includes pre-existing changes. No remote release, production data edits or Git push were performed.
+
+**Release decision — hold for staging verification.** The isolated release candidate builds on Java 17, migrates MySQL through V24 and passed the local workflows. Live Google credentials, production mail and push, dependency review, representative load and a coordinated V24 rollout remain open. The existing local stack still runs its previous build.
+
+| Area | Status | Findings |
+|---|---|---|
+| Frontend | PARTIAL | Build, lint, type checks, 89-entry import sweep and 16 tests passed. Replaced an unreachable broken password screen with the OTP component. Full assistive technology and browser coverage remains open. |
+| Backend | PASS | Java 17 clean test and package succeeded. Final run had 43 passes with no skips. Unusable response streams have a separate handler. |
+| API integration | PARTIAL | 144 mappings catalogued, 97 reached in the instrumented run. The four reported paths exist. Sheet sync needs configuration. |
+| Authentication | PASS | OTP via local Mailpit, expiry, lockout, invalid tokens and claim checks passed. Real provider delivery is outside this result. |
+| Authorization | PARTIAL | Role denials and assigned-event workflows passed. Fixed private team link reissue and cross-member history. Unexercised actions remain. |
+| Database | PASS | Isolated MySQL 8.0.46, 24 successful migrations, Hibernate validation and zero violations in four aggregate integrity checks. Existing stack remained at V23. |
+| Google Forms | PARTIAL | Synthetic concurrent deliveries, changed payload conflict, MySQL persistence and admin visibility passed. Google-hosted trigger and Sheets access NOT VERIFIED. |
+| Registration | PASS | Tested public, mixed team and individual registration, duplicate and capacity rules, approval, rejection, notification logic, preview, status and cancellation. |
+| Admin dashboard | PARTIAL | 19 paths at four widths, live directory and event edits, CSV export, messages, head access, review and replacement tested. Every button and hosting-specific setting has not been exercised. |
+| Online examination | PARTIAL | Eligibility, autosave, time checks, two warnings, third-strike termination, result persistence and reassignment covered. Concurrent submissions and extended disconnection still need stress tests. |
+| Security | PARTIAL | Three high-priority defects fixed. Production npm audits clean in scope. 18 moderate development entries, Java SCA and external review remain open. |
+| Testing | PARTIAL | 43 Java tests, 14 Node, 2 Jest, 11 standalone Playwright and 37 nested Newman assertions passed. No JaCoCo percentage or production load result. |
+| Deployment | PARTIAL | Port 8080 was occupied by this application. Separate JARs started on 18027 and 18028. Existing stack healthy, new three-node rollout outstanding. |
+
+## Findings that affect release
+
+1. BF01 and BF02 addressed private links and incorrect identity in registration responses. These fixes affect new responses. Check historical log access and prior sharing separately.
+2. BF03 adds a transactional delivery key independent of event selection. Deploy V24 and all application writers together while intake is paused. Historical receipts remain intact.
+3. The three-strike policy, existing eligibility checks and ₹150 per participant fee were retained. No payment processing service was identified. No real money or external email was sent by the isolated tests.
+
+## Paths through the application
+
+| Workflow | Browser and request | Server and storage | Result |
+|---|---|---|---|
+| Registration | RegisterPage → Axios → POST /api/public/registrations | PublicRegistrationController → RegistrationService → RegistrationValidationService → StudentResolutionHelper and event, student, team, registration and link repositories | A pending receipt and, for a new website team, a private URL. StatusPage posts the email and number pair for the matched participant. |
+| Decisions and roles | EventLeadRegistrationsPage or AdminParticipantsPage → scoped approval or override | EventLeadController or AdminRegistrationController → ApprovalService → registration and link rows, users, messages and audit. EmailService runs after commit. | Confirmation or rejection appears in participant history. Existing reversal checks enforce available slots and schedule. |
+| Identity | LoginPage mounts the isolated OTP entry. Email or username request → verify or login → client session and ProtectedRoute | AuthController → AuthService → user and limit records → JwtUtil → JwtAuthFilter validates current role and token version | ADMIN, EVENT_HEAD and STUDENT have separate navigation. TeamLeadPage is a private link view, distinct from the assigned Event Head account. |
+| Google | Form submit → Apps Script → secret filter → IntegrationController. AdminParticipantsPage selects preview or commit for CSV/Sheets. | ImportService maps input and sends it through the same validation. FormDeliveryService claims IDs, stores receipts and records successful intake atomically. Conflict handling persists failures for review. | Pending entry in Participants or a conflict in AdminConflictsPage. Preview rolls back. |
+| Admin | React Router → AdminDashboardPage, Directory, participants, roles, schedule, attendance, announcements, reports, logs, tests and operations | SecurityConfig and method checks → admin controllers and services → MySQL, audit records, cache eviction and after-commit tasks | Filters, tables and actions use real service data. Some paths share components. No independent general settings controller was found. |
+| Questions and exams | EventLeadQuestionsPage → assigned bank upload and review. AdminTestsPage approves, creates, schedules and starts. StudentExamPage queues saves, polls status and submits. | QuestionBankService and ExamService → banks, questions, tests, locked attempts, answers, violations, results and decisions | Staff review and publication control result visibility. First two violations warn, third ends the attempt. Expired attempts cannot gain a new strike. |
+| Public data | EventsPage, EventDetailPage and SchedulePage → public endpoints | PublicEventController → EventScheduleService → event, venue and round records with Redis list caches in Compose | Public projections, participant information and schedule. |
+
+### Google field contract
+
+Full Name → name, Register Number → registerNo, College → college, Department → department, Year → year, Email → email, Phone Number → phone and Events Selected → eventTitles. The linked Sheet trigger supports alternate roll and email labels and optional team data. Existing fallback values for missing college, department and year remain. Confirm these defaults with organizers before a real import. Private Sheets reads use the configured access token. A public CSV export is a separate mode. Do not make a private Sheet public to troubleshoot access.
+
+### Reports and traceability
+
+- [Defects, locations and evidence](BUGS_AND_FIXES.md)
+- [Security controls and tooling](SECURITY_AUDIT.md)
+- [Endpoint inventory](API_INVENTORY.md)
+- [Database metadata and migration checksums](DATABASE_AUDIT.md)
+- [Test results and commands](TEST_RESULTS.md)
+- [Deployment and port diagnosis](DEPLOYMENT_AUDIT.md)
+- [Remaining work and release gates](REMAINING_ISSUES.md)
+
+### Files changed in this audit
+
+The eight root reports accompany the source changes listed here. Pre-existing work was retained. Generated bundles, local build output, fixtures and temporary test instrumentation are excluded.
+
+- `backend/google-apps-script.gs`
+- `backend/src/main/java/com/bhc/bootfeet/config/GlobalExceptionHandler.java`
+- `backend/src/main/java/com/bhc/bootfeet/controller/PublicRegistrationController.java`
+- `backend/src/main/java/com/bhc/bootfeet/dto/GoogleFormRequest.java`
+- `backend/src/main/java/com/bhc/bootfeet/dto/RegistrationDto.java`
+- `backend/src/main/java/com/bhc/bootfeet/service/ExamService.java`
+- `backend/src/main/java/com/bhc/bootfeet/service/FormDeliveryService.java`
+- `backend/src/main/java/com/bhc/bootfeet/service/ImportService.java`
+- `backend/src/main/java/com/bhc/bootfeet/service/RegistrationService.java`
+- `backend/src/main/java/com/bhc/bootfeet/service/RegistrationValidationService.java`
+- `backend/src/main/resources/db/migration/V24__form_delivery_keys.sql`
+- `backend/src/test/java/com/bhc/bootfeet/GlobalExceptionHandlerTest.java`
+- `backend/src/test/java/com/bhc/bootfeet/LegacyMigrationGuardTest.java`
+- `backend/src/test/java/com/bhc/bootfeet/RegistrationValidationTest.java`
+- `backend/src/test/java/com/bhc/bootfeet/RoleAccessAndWorkflowTest.java`
+- `frontend/Dockerfile`
+- `frontend/otp-ui/package-lock.json`
+- `frontend/otp-ui/package.json`
+- `frontend/package-lock.json`
+- `frontend/src/pages/auth/ChangePasswordPage.jsx`
+- `frontend/src/pages/student/StudentExamPage.jsx`
+- `frontend/src/pages/student/focusLoss.js`
+- `frontend/src/pages/student/focusLoss.test.js`
+
+## Application and dependency map
+
+The Java packages are under `backend/src/main/java/com/bhc/bootfeet`. Grouping follows the working tree. Generated bundles, private seeds, environment values and build logs are excluded.
+
+- **config** (8) CacheConfig, DataSeeder, FestivalProgram, GlobalExceptionHandler, LegacyMigrationGuard, OpenApiConfig, SecurityConfig, StartupSecurityValidator
+- **controller** (21) AdminAuthController, AdminDirectoryController, AdminEventController, AdminQuestionBankController, AdminRegistrationController, AdminTestController, AdminUserController, AuthController, CompetitionController, EventLeadController, EventLeadQuestionController, HeadAccessController, IntegrationController, MessagingController, PublicEventController, PublicHealthController, PublicRegistrationController, PushController, RecordController, RegistrationFormController, StudentExamController
+- **dto** (14) AdminDashboardDto, ChangePasswordRequest, EventDto, ExamDto, GoogleFormRequest, LoginRequest, LoginResponse, MessageDto, ParticipantUpdateRequest, QuestionBankDto, RegistrationDto, UserManagementDto, VenueDto, WorkflowDto
+- **entity** (34) Answer, Attempt, AttemptDecision, AuditLog, ConflictStatus, Event, EventInformation, EventType, ExamTest, Message, Notification, Question, QuestionApprovalHistory, QuestionBank, QuestionOption, QuestionUploadHistory, RecipientScope, Registration, RegistrationConflict, RegistrationSource, RegistrationStatus, Result, Role, RoleName, Round, RoundType, Student, StudentEvent, Team, TeamMember, TestQuestion, User, Venue, Violation
+- **repository** (25) AnswerRepository, AttemptDecisionRepository, AttemptRepository, AuditLogRepository, EventRepository, ExamTestRepository, MessageRepository, NotificationRepository, QuestionApprovalHistoryRepository, QuestionBankRepository, QuestionRepository, QuestionUploadHistoryRepository, RegistrationConflictRepository, RegistrationRepository, ResultRepository, RoleRepository, RoundRepository, StudentEventRepository, StudentRepository, TeamMemberRepository, TeamRepository, TestQuestionRepository, UserRepository, VenueRepository, ViolationRepository
+- **security** (6) AuthenticatedUser, EventAccessGuard, FormSecretFilter, JwtAuthFilter, JwtUtil, StudentAccessGuard
+- **service** (21) ApprovalService, AuditService, AuthService, CompetitionService, EmailService, EventScheduleService, ExamService, ExcelExportService, FormDeliveryService, ImportService, MessagingService, OtpRateLimit, PushService, QuestionBankService, RegistrationFormService, RegistrationService, RegistrationValidationService, RegistrationViewMapper, StudentResolutionHelper, UserIds, UserManagementService
+- **util** (1) CsvUtils
+
+### Browser modules and routes
+
+- `frontend/src` App.jsx, external.d.ts, index.css, main.jsx
+- `frontend/src/api` client.js, client.test.js, firebase-messaging-sw.js, firebase.js
+- `frontend/src/components/admin` AdminLayout.jsx, ProtectedRoute.jsx, ProtectedRoute.test.js, admin.css
+- `frontend/src/components/common` Busy.jsx, ConflictsListView.jsx, ErrorBoundary.jsx, EventMessagesPanel.jsx, Footer.jsx, MessageThreadModal.jsx, MotionPrimitives.jsx, Navbar.jsx, PortalShell.jsx, PrintReport.jsx, PushPreference.jsx, RecordActions.jsx, Standings.jsx, StatusBadge.jsx
+- `frontend/src/components/landing` AboutSection.jsx, CtaSection.jsx, EventsSection.jsx, FestivalBackdrop.jsx, FestivalEvents.jsx, GallerySection.jsx, HeroSection.jsx, HighlightsSection.jsx, ReviewsSection.jsx, ScheduleSection.jsx, SponsorsSection.jsx, home.css, homeData.js
+- `frontend/src/components/role` EventLeadLayout.jsx
+- `frontend/src/components/student` StudentLayout.jsx
+- `frontend/src/components/ui` Badge.jsx, Button.jsx, Card.jsx, FormControls.jsx, Modal.jsx, StateViews.jsx, Table.jsx, Toast.jsx, index.js
+- `frontend/src/data` eventConfig.js
+- `frontend/src/pages` EventDetailPage.jsx, EventsPage.jsx, LandingPage.jsx, NotFoundPage.jsx, RegisterPage.jsx, SchedulePage.jsx, StatusPage.jsx, TeamLeadPage.jsx, registrationAnswers.js, workflows.test.js
+- `frontend/src/pages/admin` AdminApiPage.jsx, AdminAuditLogsPage.jsx, AdminConflictsPage.jsx, AdminDashboardPage.jsx, AdminEventsPage.jsx, AdminParticipantsPage.jsx, AdminTestsPage.jsx, AdminUsersPage.jsx, Announcements.jsx, Attendance.jsx, Directory.jsx, EventOperationsPage.jsx, HeadAccess.jsx, Retests.jsx, Teams.jsx, examRequest.js
+- `frontend/src/pages/auth` AdminLoginPage.jsx, ChangePasswordPage.jsx, LoginPage.jsx, login.css
+- `frontend/src/pages/eventlead` EventLeadConflictsPage.jsx, EventLeadDashboardPage.jsx, EventLeadMessagesPage.jsx, EventLeadQuestionsPage.jsx, EventLeadRegistrationsPage.jsx, HeadResults.jsx
+- `frontend/src/pages/student` StudentDashboardPage.jsx, StudentExamPage.jsx, answerQueue.js, answerQueue.test.js, focusLoss.js, focusLoss.test.js, studentRounds.test.js
+- `frontend/src/styles` tokens.css
+
+Routes in `frontend/src/App.jsx` include `/`, `/events`, `/events/:id`, `/schedule`, `/register`, `/team/:accessToken`, `/status`, `/unauthorized`, `/login`, `/admin/login`, `/event-lead`, `/event-lead/registrations`, `/event-lead/conflicts`, `/event-lead/messages`, `/event-lead/questions`, `/event-lead/results`, `/admin/teams`, `/admin/attendance`, `/admin/announcements`, `/admin/schedule`, `/admin/messages`, `/admin/leaderboard`, `/admin/reports`, `/admin/retests`, `/admin/head-access`, `/admin/students`, `/admin`, `/admin/events`, `/admin/participants`, `/admin/conflicts`, `/admin/users`, `/admin/tests`, `/admin/audit-logs`, `/admin/operations`, `/admin/api`, `/student/dashboard`, `/student/exam/:attemptId`, `*`.
+
+### Resolved libraries
+
+Versions are from the built Java 17 archive, test classpath and npm lockfiles. Build tools and optional platform binaries can differ from the installed runtime. Multiple locked versions of the same npm package are grouped. Refer to the corresponding lockfile for dependency edges. These lists establish identity and version only.
+
+#### Packaged Java libraries (124)
+
+`HikariCP-5.1.0`, `SparseBitSet-1.3`, `angus-activation-2.0.2`, `antlr4-runtime-4.13.0`, `api-common-2.53.0`, `aspectjweaver-1.9.22.1`, `auto-value-annotations-1.11.0`, `byte-buddy-1.14.19`, `checker-qual-3.43.0`, `classmate-1.7.0`, `commons-codec-1.16.1`, `commons-collections4-4.4`, `commons-compress-1.26.2`, `commons-io-2.16.1`, `commons-lang3-3.14.0`, `commons-math3-3.6.1`, `curvesapi-1.08`, `error_prone_annotations-2.38.0`, `failureaccess-1.0.2`, `flyway-core-10.10.0`, `flyway-mysql-10.10.0`, `google-auth-library-credentials-1.39.0`, `google-auth-library-oauth2-http-1.39.0`, `google-http-client-1.47.0`, `google-http-client-gson-1.47.0`, `grpc-api-1.70.0`, `grpc-context-1.70.0`, `gson-2.10.1`, `guava-33.4.0-android`, `hibernate-commons-annotations-6.0.6.Final`, `hibernate-core-6.5.3.Final`, `hibernate-validator-8.0.1.Final`, `httpclient-4.5.14`, `httpcore-4.4.16`, `istack-commons-runtime-4.1.2`, `j2objc-annotations-3.0.0`, `jackson-annotations-2.17.2`, `jackson-core-2.17.2`, `jackson-databind-2.17.2`, `jackson-dataformat-toml-2.17.2`, `jackson-dataformat-yaml-2.17.2`, `jackson-datatype-jdk8-2.17.2`, `jackson-datatype-jsr310-2.17.2`, `jackson-module-parameter-names-2.17.2`, `jakarta.activation-api-2.1.3`, `jakarta.annotation-api-2.1.1`, `jakarta.inject-api-2.0.1`, `jakarta.mail-2.0.3`, `jakarta.persistence-api-3.1.0`, `jakarta.transaction-api-2.0.1`, `jakarta.validation-api-3.0.2`, `jakarta.xml.bind-api-4.0.2`, `jandex-3.1.2`, `javax.annotation-api-1.3.2`, `jaxb-core-4.0.5`, `jaxb-runtime-4.0.5`, `jboss-logging-3.5.3.Final`, `jjwt-api-0.12.6`, `jjwt-impl-0.12.6`, `jjwt-jackson-0.12.6`, `jsr305-3.0.2`, `jul-to-slf4j-2.0.16`, `lettuce-core-6.3.2.RELEASE`, `listenablefuture-9999.0-empty-to-avoid-conflict-with-guava`, `log4j-api-2.23.1`, `log4j-to-slf4j-2.23.1`, `logback-classic-1.5.11`, `logback-core-1.5.11`, `micrometer-commons-1.13.6`, `micrometer-observation-1.13.6`, `mysql-connector-j-8.3.0`, `netty-buffer-4.1.114.Final`, `netty-codec-4.1.114.Final`, `netty-common-4.1.114.Final`, `netty-handler-4.1.114.Final`, `netty-resolver-4.1.114.Final`, `netty-transport-4.1.114.Final`, `netty-transport-native-unix-common-4.1.114.Final`, `opencensus-api-0.31.1`, `opencensus-contrib-http-util-0.31.1`, `poi-5.3.0`, `poi-ooxml-5.3.0`, `poi-ooxml-lite-5.3.0`, `reactive-streams-1.0.4`, `reactor-core-3.6.11`, `slf4j-api-2.0.16`, `snakeyaml-2.2`, `spring-aop-6.1.14`, `spring-aspects-6.1.14`, `spring-beans-6.1.14`, `spring-boot-3.3.5`, `spring-boot-autoconfigure-3.3.5`, `spring-boot-jarmode-tools-3.3.5`, `spring-context-6.1.14`, `spring-context-support-6.1.14`, `spring-core-6.1.14`, `spring-data-commons-3.3.5`, `spring-data-jpa-3.3.5`, `spring-data-keyvalue-3.3.5`, `spring-data-redis-3.3.5`, `spring-expression-6.1.14`, `spring-jcl-6.1.14`, `spring-jdbc-6.1.14`, `spring-orm-6.1.14`, `spring-oxm-6.1.14`, `spring-security-config-6.3.4`, `spring-security-core-6.3.4`, `spring-security-crypto-6.3.4`, `spring-security-web-6.3.4`, `spring-tx-6.1.14`, `spring-web-6.1.14`, `spring-webmvc-6.1.14`, `springdoc-openapi-starter-common-2.6.0`, `springdoc-openapi-starter-webmvc-api-2.6.0`, `springdoc-openapi-starter-webmvc-ui-2.6.0`, `swagger-annotations-jakarta-2.2.22`, `swagger-core-jakarta-2.2.22`, `swagger-models-jakarta-2.2.22`, `swagger-ui-5.17.14`, `tomcat-embed-core-10.1.31`, `tomcat-embed-el-10.1.31`, `tomcat-embed-websocket-10.1.31`, `txw2-4.0.5`, `xmlbeans-5.2.1`
+
+#### Additional test and classpath entries (41)
+
+`accessors-smart-2.5.1`, `android-json-0.0.20131108.vaadin1`, `apiguardian-api-1.1.2`, `asm-9.6`, `assertj-core-3.25.3`, `awaitility-4.2.2`, `byte-buddy-agent-1.14.19`, `h2-2.2.224`, `hamcrest-2.2`, `json-path-2.9.0`, `json-smart-2.5.1`, `jsonassert-1.5.3`, `junit-jupiter-5.10.5`, `junit-jupiter-api-5.10.5`, `junit-jupiter-engine-5.10.5`, `junit-jupiter-params-5.10.5`, `junit-platform-commons-1.10.5`, `junit-platform-engine-1.10.5`, `mockito-core-5.11.0`, `mockito-junit-jupiter-5.11.0`, `objenesis-3.3`, `opentest4j-1.3.0`, `spring-boot-starter-3.3.5`, `spring-boot-starter-aop-3.3.5`, `spring-boot-starter-cache-3.3.5`, `spring-boot-starter-data-jpa-3.3.5`, `spring-boot-starter-data-redis-3.3.5`, `spring-boot-starter-jdbc-3.3.5`, `spring-boot-starter-json-3.3.5`, `spring-boot-starter-logging-3.3.5`, `spring-boot-starter-mail-3.3.5`, `spring-boot-starter-security-3.3.5`, `spring-boot-starter-test-3.3.5`, `spring-boot-starter-tomcat-3.3.5`, `spring-boot-starter-validation-3.3.5`, `spring-boot-starter-web-3.3.5`, `spring-boot-test-3.3.5`, `spring-boot-test-autoconfigure-3.3.5`, `spring-security-test-6.3.4`, `spring-test-6.1.14`, `xmlunit-core-2.9.1`
+
+#### `package.json`
+
+- **devDependencies** @eslint/js@10.0.1, eslint@10.17.0
+
+<details><summary>Locked package versions including transitives (75 names)</summary>
+
+- `@cacheable/memory` 2.2.2
+- `@cacheable/utils` 2.5.2
+- `@eslint-community/eslint-utils` 4.10.1
+- `@eslint-community/regexpp` 4.12.4
+- `@eslint/config-array` 0.23.7
+- `@eslint/config-helpers` 0.7.0
+- `@eslint/core` 1.2.1
+- `@eslint/js` 10.0.1
+- `@eslint/object-schema` 3.0.5
+- `@eslint/plugin-kit` 0.7.3
+- `@humanfs/core` 0.19.2
+- `@humanfs/node` 0.16.8
+- `@humanfs/types` 0.15.0
+- `@humanwhocodes/module-importer` 1.0.1
+- `@humanwhocodes/retry` 0.4.3
+- `@isaacs/nonrecursive-glob-match` 1.1.9
+- `@keyv/bigmap` 1.3.1
+- `@keyv/serialize` 1.1.1
+- `@types/estree` 1.0.11
+- `@types/json-schema` 7.0.15
+- `acorn` 8.19.2
+- `acorn-jsx` 5.3.2
+- `ajv` 6.15.0
+- `balanced-match` 4.0.4
+- `brace-expansion` 5.1.6
+- `cacheable` 2.6.0
+- `cross-spawn` 7.1.2
+- `debug` 4.4.3
+- `deep-is` 0.1.4
+- `escape-string-regexp` 4.0.0
+- `eslint` 10.17.0
+- `eslint-scope` 9.1.3
+- `eslint-visitor-keys` 3.4.3, 5.0.1
+- `espree` 11.2.0
+- `esquery` 1.7.0
+- `estraverse` 5.3.0
+- `esutils` 2.0.3
+- `fast-deep-equal` 3.1.3
+- `fast-json-stable-stringify` 2.1.0
+- `fast-levenshtein` 2.0.6
+- `file-entry-cache` 11.1.7
+- `find-up` 5.0.0
+- `flat-cache` 6.1.25
+- `flatted` 3.6.1
+- `glob-parent` 6.0.2
+- `hashery` 1.5.1, 3.0.6
+- `hookified` 1.15.1, 3.3.0
+- `ignore` 5.3.2
+- `imurmurhash` 0.1.4
+- `is-extglob` 2.1.1
+- `is-glob` 4.0.3
+- `isexe` 2.0.0
+- `json-schema-traverse` 0.4.1
+- `json-stable-stringify-without-jsonify` 1.0.1
+- `keyv` 5.6.0
+- `levn` 0.4.1
+- `locate-path` 6.0.0
+- `minimatch` 11.0.19
+- `ms` 2.1.3
+- `natural-compare` 1.4.0
+- `optionator` 0.9.4
+- `p-limit` 3.1.0
+- `p-locate` 5.0.0
+- `path-exists` 4.0.0
+- `path-key` 3.1.1
+- `prelude-ls` 1.2.1
+- `punycode` 2.3.1
+- `qified` 0.13.4
+- `shebang-command` 2.0.0
+- `shebang-regex` 3.0.0
+- `type-check` 0.4.0
+- `uri-js` 4.4.1
+- `which` 2.0.2
+- `word-wrap` 1.2.5
+- `yocto-queue` 0.1.0
+
+</details>
+
+#### `frontend/package.json`
+
+- **dependencies** @fontsource-variable/inter@5.3.2, @fontsource-variable/plus-jakarta-sans@5.3.1, @fontsource/anton@5.3.1, @heroui/react@2.7.11, @paper-design/shaders-react@0.0.84, axios@1.22.0, framer-motion@11.18.2, lucide-react@0.460.0, react@18.3.1, react-dom@18.3.1, react-router-dom@7.18.7
+- **devDependencies** @eslint/js@9.39.5, @playwright/test@1.66.0, @types/react@18.3.33, @types/react-dom@18.3.7, @vitejs/plugin-react@4.7.0, autoprefixer@10.7.1, eslint@9.39.5, eslint-plugin-react@7.37.5, eslint-plugin-react-hooks@5.2.0, globals@17.15.0, jest@30.5.2, postcss@8.5.35, tailwindcss@3.4.19, typescript@5.9.3, vite@7.3.8
+
+<details><summary>Locked package versions including transitives (806 names)</summary>
+
+- `@adobe/react-spectrum` 3.47.8
+- `@adobe/react-spectrum-ui` 1.2.1
+- `@adobe/react-spectrum-workflow` 2.3.5
+- `@alloc/quick-lru` 5.3.0
+- `@babel/code-frame` 7.29.17
+- `@babel/compat-data` 7.29.17
+- `@babel/core` 7.29.19
+- `@babel/generator` 7.29.19
+- `@babel/helper-compilation-targets` 7.29.17
+- `@babel/helper-globals` 7.29.17
+- `@babel/helper-module-imports` 7.29.17
+- `@babel/helper-module-transforms` 7.29.17
+- `@babel/helper-plugin-utils` 7.29.17
+- `@babel/helper-string-parser` 7.29.17
+- `@babel/helper-validator-identifier` 7.29.17
+- `@babel/helper-validator-option` 7.29.17
+- `@babel/helpers` 7.29.19
+- `@babel/parser` 7.29.19
+- `@babel/plugin-syntax-async-generators` 7.8.4
+- `@babel/plugin-syntax-bigint` 7.8.3
+- `@babel/plugin-syntax-class-properties` 7.12.13
+- `@babel/plugin-syntax-class-static-block` 7.14.5
+- `@babel/plugin-syntax-import-attributes` 7.29.7
+- `@babel/plugin-syntax-import-meta` 7.10.4
+- `@babel/plugin-syntax-json-strings` 7.8.3
+- `@babel/plugin-syntax-jsx` 7.29.17
+- `@babel/plugin-syntax-logical-assignment-operators` 7.10.4
+- `@babel/plugin-syntax-nullish-coalescing-operator` 7.8.3
+- `@babel/plugin-syntax-numeric-separator` 7.10.4
+- `@babel/plugin-syntax-object-rest-spread` 7.8.3
+- `@babel/plugin-syntax-optional-catch-binding` 7.8.3
+- `@babel/plugin-syntax-optional-chaining` 7.8.3
+- `@babel/plugin-syntax-private-property-in-object` 7.14.5
+- `@babel/plugin-syntax-top-level-await` 7.14.5
+- `@babel/plugin-syntax-typescript` 7.29.17
+- `@babel/plugin-transform-react-jsx-self` 7.29.7
+- `@babel/plugin-transform-react-jsx-source` 7.29.7
+- `@babel/runtime` 7.29.20
+- `@babel/template` 7.29.17
+- `@babel/traverse` 7.29.18
+- `@babel/types` 7.29.18
+- `@bcoe/v8-coverage` 0.2.3
+- `@esbuild/aix-ppc64` 0.28.2
+- `@esbuild/android-arm` 0.28.2
+- `@esbuild/android-arm64` 0.28.2
+- `@esbuild/android-x64` 0.28.2
+- `@esbuild/darwin-arm64` 0.28.2
+- `@esbuild/darwin-x64` 0.28.2
+- `@esbuild/freebsd-arm64` 0.28.2
+- `@esbuild/freebsd-x64` 0.28.2
+- `@esbuild/linux-arm` 0.28.2
+- `@esbuild/linux-arm64` 0.28.2
+- `@esbuild/linux-ia32` 0.28.2
+- `@esbuild/linux-loong64` 0.28.2
+- `@esbuild/linux-mips64el` 0.28.2
+- `@esbuild/linux-ppc64` 0.28.2
+- `@esbuild/linux-riscv64` 0.28.2
+- `@esbuild/linux-s390x` 0.28.2
+- `@esbuild/linux-x64` 0.28.2
+- `@esbuild/netbsd-arm64` 0.28.2
+- `@esbuild/netbsd-x64` 0.28.2
+- `@esbuild/openbsd-arm64` 0.28.2
+- `@esbuild/openbsd-x64` 0.28.2
+- `@esbuild/openharmony-arm64` 0.28.2
+- `@esbuild/sunos-x64` 0.28.2
+- `@esbuild/win32-arm64` 0.28.2
+- `@esbuild/win32-ia32` 0.28.2
+- `@esbuild/win32-x64` 0.28.2
+- `@eslint-community/eslint-utils` 4.10.1
+- `@eslint-community/regexpp` 4.12.4
+- `@eslint/config-array` 0.21.2
+- `@eslint/config-helpers` 0.4.2
+- `@eslint/core` 0.17.0
+- `@eslint/eslintrc` 3.3.7
+- `@eslint/js` 9.39.5
+- `@eslint/object-schema` 2.1.7
+- `@eslint/plugin-kit` 0.4.1
+- `@fontsource-variable/inter` 5.3.2
+- `@fontsource-variable/plus-jakarta-sans` 5.3.1
+- `@fontsource/anton` 5.3.1
+- `@formatjs/ecma402-abstract` 2.3.6
+- `@formatjs/fast-memoize` 2.2.7
+- `@formatjs/icu-messageformat-parser` 2.11.4
+- `@formatjs/icu-skeleton-parser` 1.8.16
+- `@formatjs/intl-localematcher` 0.6.2
+- `@heroui/accordion` 2.2.19
+- `@heroui/alert` 2.2.22
+- `@heroui/aria-utils` 2.2.19
+- `@heroui/autocomplete` 2.3.23
+- `@heroui/avatar` 2.2.18
+- `@heroui/badge` 2.2.14
+- `@heroui/breadcrumbs` 2.2.18
+- `@heroui/button` 2.2.22
+- `@heroui/calendar` 2.2.22
+- `@heroui/card` 2.2.21
+- `@heroui/checkbox` 2.3.21
+- `@heroui/chip` 2.2.18
+- `@heroui/code` 2.2.16
+- `@heroui/date-input` 2.3.21
+- `@heroui/date-picker` 2.3.22
+- `@heroui/divider` 2.2.15
+- `@heroui/dom-animation` 2.1.9
+- `@heroui/drawer` 2.2.19
+- `@heroui/dropdown` 2.3.22
+- `@heroui/form` 2.1.21
+- `@heroui/framer-utils` 2.1.18
+- `@heroui/image` 2.2.14
+- `@heroui/input` 2.4.22
+- `@heroui/input-otp` 2.1.21
+- `@heroui/kbd` 2.2.17
+- `@heroui/link` 2.2.19
+- `@heroui/listbox` 2.3.21
+- `@heroui/menu` 2.2.21
+- `@heroui/modal` 2.2.19
+- `@heroui/navbar` 2.2.20
+- `@heroui/number-input` 2.0.12
+- `@heroui/pagination` 2.2.20
+- `@heroui/popover` 2.3.22
+- `@heroui/progress` 2.2.18
+- `@heroui/radio` 2.3.21
+- `@heroui/react` 2.7.11
+- `@heroui/react-rsc-utils` 2.1.8
+- `@heroui/react-utils` 2.1.11
+- `@heroui/ripple` 2.2.17
+- `@heroui/scroll-shadow` 2.3.15
+- `@heroui/select` 2.4.22
+- `@heroui/shared-icons` 2.1.9
+- `@heroui/shared-utils` 2.1.9
+- `@heroui/skeleton` 2.2.14
+- `@heroui/slider` 2.4.19
+- `@heroui/snippet` 2.2.23
+- `@heroui/spacer` 2.2.16
+- `@heroui/spinner` 2.2.19
+- `@heroui/switch` 2.2.20
+- `@heroui/system` 2.4.18
+- `@heroui/system-rsc` 2.3.15
+- `@heroui/table` 2.2.21
+- `@heroui/tabs` 2.2.19
+- `@heroui/theme` 2.4.17
+- `@heroui/toast` 2.0.12
+- `@heroui/tooltip` 2.2.19
+- `@heroui/use-aria-accordion` 2.2.14
+- `@heroui/use-aria-button` 2.2.16
+- `@heroui/use-aria-link` 2.2.17
+- `@heroui/use-aria-modal-overlay` 2.2.15
+- `@heroui/use-aria-multiselect` 2.4.15
+- `@heroui/use-callback-ref` 2.1.7
+- `@heroui/use-clipboard` 2.1.8
+- `@heroui/use-data-scroll-overflow` 2.2.10
+- `@heroui/use-disclosure` 2.2.13
+- `@heroui/use-draggable` 2.1.14
+- `@heroui/use-image` 2.1.10
+- `@heroui/use-intersection-observer` 2.2.13
+- `@heroui/use-is-mobile` 2.2.10
+- `@heroui/use-is-mounted` 2.1.7
+- `@heroui/use-measure` 2.1.7
+- `@heroui/use-pagination` 2.2.14
+- `@heroui/use-safe-layout-effect` 2.1.7
+- `@heroui/use-scroll-position` 2.1.7
+- `@heroui/user` 2.2.18
+- `@humanfs/core` 0.19.2
+- `@humanfs/node` 0.16.8
+- `@humanfs/types` 0.15.0
+- `@humanwhocodes/module-importer` 1.0.1
+- `@humanwhocodes/retry` 0.4.3
+- `@internationalized/date` 3.12.4, 3.8.2
+- `@internationalized/message` 3.1.10
+- `@internationalized/number` 3.6.10
+- `@internationalized/string` 3.2.10
+- `@isaacs/cliui` 8.0.2
+- `@istanbuljs/load-nyc-config` 1.1.0
+- `@istanbuljs/schema` 0.1.6
+- `@jest/console` 30.5.2
+- `@jest/core` 30.5.2
+- `@jest/diff-sequences` 30.5.0
+- `@jest/environment` 30.5.2
+- `@jest/expect` 30.5.2
+- `@jest/expect-utils` 30.5.2
+- `@jest/fake-timers` 30.5.2
+- `@jest/get-type` 30.5.0
+- `@jest/globals` 30.5.2
+- `@jest/pattern` 30.5.0
+- `@jest/react-is-18` 18.3.1
+- `@jest/react-is-19` 19.3.1
+- `@jest/reporters` 30.5.2
+- `@jest/schemas` 30.5.0
+- `@jest/snapshot-utils` 30.5.1
+- `@jest/source-map` 30.5.2
+- `@jest/test-result` 30.5.2
+- `@jest/test-sequencer` 30.5.2
+- `@jest/transform` 30.5.2
+- `@jest/types` 30.5.1
+- `@jridgewell/gen-mapping` 0.3.13
+- `@jridgewell/remapping` 2.3.5
+- `@jridgewell/resolve-uri` 3.1.3
+- `@jridgewell/sourcemap-codec` 1.6.0
+- `@jridgewell/trace-mapping` 0.3.31
+- `@nodelib/fs.scandir` 2.1.5
+- `@nodelib/fs.stat` 2.0.5
+- `@nodelib/fs.walk` 1.2.8
+- `@paper-design/shaders` 0.0.84
+- `@paper-design/shaders-react` 0.0.84
+- `@parcel/watcher` 2.6.0
+- `@parcel/watcher-android-arm64` 2.6.0
+- `@parcel/watcher-darwin-arm64` 2.6.0
+- `@parcel/watcher-darwin-x64` 2.6.0
+- `@parcel/watcher-freebsd-x64` 2.6.0
+- `@parcel/watcher-linux-arm-glibc` 2.6.0
+- `@parcel/watcher-linux-arm-musl` 2.6.0
+- `@parcel/watcher-linux-arm64-glibc` 2.6.0
+- `@parcel/watcher-linux-arm64-musl` 2.6.0
+- `@parcel/watcher-linux-x64-glibc` 2.6.0
+- `@parcel/watcher-linux-x64-musl` 2.6.0
+- `@parcel/watcher-win32-arm64` 2.6.0
+- `@parcel/watcher-win32-x64` 2.6.0
+- `@pkgjs/parseargs` 0.11.0
+- `@pkgr/core` 0.3.6
+- `@playwright/test` 1.66.0
+- `@react-aria/breadcrumbs` 3.5.26
+- `@react-aria/button` 3.13.3
+- `@react-aria/calendar` 3.8.3
+- `@react-aria/checkbox` 3.15.7
+- `@react-aria/combobox` 3.12.5
+- `@react-aria/datepicker` 3.14.5
+- `@react-aria/dialog` 3.5.27, 3.6.1
+- `@react-aria/focus` 3.20.5
+- `@react-aria/form` 3.0.18
+- `@react-aria/grid` 3.15.1
+- `@react-aria/i18n` 3.12.10
+- `@react-aria/interactions` 3.25.3
+- `@react-aria/label` 3.7.19
+- `@react-aria/landmark` 3.1.1
+- `@react-aria/link` 3.9.1
+- `@react-aria/listbox` 3.14.6, 3.16.1
+- `@react-aria/live-announcer` 3.5.1
+- `@react-aria/menu` 3.18.5
+- `@react-aria/numberfield` 3.11.16
+- `@react-aria/overlays` 3.27.3
+- `@react-aria/progress` 3.4.24
+- `@react-aria/radio` 3.11.5
+- `@react-aria/selection` 3.24.3
+- `@react-aria/slider` 3.7.21, 3.9.1
+- `@react-aria/spinbutton` 3.8.1
+- `@react-aria/ssr` 3.9.9
+- `@react-aria/switch` 3.7.5, 3.8.1
+- `@react-aria/table` 3.17.5
+- `@react-aria/tabs` 3.10.5, 3.12.1
+- `@react-aria/textfield` 3.17.5
+- `@react-aria/toast` 3.0.5
+- `@react-aria/toggle` 3.13.1
+- `@react-aria/toolbar` 3.0.0-beta.18
+- `@react-aria/tooltip` 3.8.5
+- `@react-aria/utils` 3.29.1
+- `@react-aria/visually-hidden` 3.8.25
+- `@react-spectrum/dialog` 3.10.1
+- `@react-spectrum/listbox` 3.16.1
+- `@react-spectrum/provider` 3.11.1
+- `@react-spectrum/slider` 3.9.1
+- `@react-spectrum/switch` 3.7.1
+- `@react-spectrum/tabs` 3.9.1
+- `@react-stately/calendar` 3.8.2
+- `@react-stately/checkbox` 3.6.15
+- `@react-stately/collections` 3.12.5
+- `@react-stately/combobox` 3.10.6
+- `@react-stately/datepicker` 3.14.2
+- `@react-stately/flags` 3.2.1
+- `@react-stately/form` 3.1.5
+- `@react-stately/grid` 3.12.1
+- `@react-stately/list` 3.12.3
+- `@react-stately/menu` 3.9.5
+- `@react-stately/numberfield` 3.9.13
+- `@react-stately/overlays` 3.6.17
+- `@react-stately/radio` 3.10.14
+- `@react-stately/select` 3.10.1
+- `@react-stately/selection` 3.21.1
+- `@react-stately/slider` 3.6.5, 3.8.1
+- `@react-stately/table` 3.14.3
+- `@react-stately/tabs` 3.8.3, 3.9.1
+- `@react-stately/toast` 3.1.1
+- `@react-stately/toggle` 3.8.5
+- `@react-stately/tooltip` 3.5.5
+- `@react-stately/tree` 3.9.0
+- `@react-stately/utils` 3.10.7
+- `@react-stately/virtualizer` 4.4.1
+- `@react-types/accordion` 3.0.0-alpha.26
+- `@react-types/breadcrumbs` 3.7.14
+- `@react-types/button` 3.12.2
+- `@react-types/calendar` 3.7.2
+- `@react-types/checkbox` 3.9.5
+- `@react-types/combobox` 3.13.6
+- `@react-types/datepicker` 3.12.2
+- `@react-types/dialog` 3.6.0
+- `@react-types/form` 3.7.13
+- `@react-types/grid` 3.3.3
+- `@react-types/link` 3.6.2
+- `@react-types/listbox` 3.8.0
+- `@react-types/menu` 3.10.2
+- `@react-types/numberfield` 3.8.12
+- `@react-types/overlays` 3.8.16
+- `@react-types/progress` 3.5.13
+- `@react-types/radio` 3.8.10
+- `@react-types/shared` 3.30.0, 3.37.1
+- `@react-types/slider` 3.9.0
+- `@react-types/switch` 3.6.0
+- `@react-types/table` 3.13.1
+- `@react-types/tabs` 3.4.0
+- `@react-types/textfield` 3.12.3
+- `@react-types/tooltip` 3.4.18
+- `@rolldown/pluginutils` 1.0.0-beta.27
+- `@rollup/rollup-android-arm-eabi` 4.71.0
+- `@rollup/rollup-android-arm64` 4.71.0
+- `@rollup/rollup-android-x64` 4.71.0
+- `@rollup/rollup-darwin-arm64` 4.71.0
+- `@rollup/rollup-darwin-x64` 4.71.0
+- `@rollup/rollup-freebsd-arm64` 4.71.0
+- `@rollup/rollup-freebsd-x64` 4.71.0
+- `@rollup/rollup-linux-arm-gnueabihf` 4.71.0
+- `@rollup/rollup-linux-arm-musleabihf` 4.71.0
+- `@rollup/rollup-linux-arm64-gnu` 4.71.0
+- `@rollup/rollup-linux-arm64-musl` 4.71.0
+- `@rollup/rollup-linux-loong64-gnu` 4.71.0
+- `@rollup/rollup-linux-loong64-musl` 4.71.0
+- `@rollup/rollup-linux-ppc64-gnu` 4.71.0
+- `@rollup/rollup-linux-ppc64-musl` 4.71.0
+- `@rollup/rollup-linux-riscv64-gnu` 4.71.0
+- `@rollup/rollup-linux-riscv64-musl` 4.71.0
+- `@rollup/rollup-linux-s390x-gnu` 4.71.0
+- `@rollup/rollup-linux-x64-gnu` 4.71.0
+- `@rollup/rollup-linux-x64-musl` 4.71.0
+- `@rollup/rollup-openbsd-x64` 4.71.0
+- `@rollup/rollup-openharmony-arm64` 4.71.0
+- `@rollup/rollup-win32-arm64-msvc` 4.71.0
+- `@rollup/rollup-win32-ia32-msvc` 4.71.0
+- `@rollup/rollup-win32-x64-gnu` 4.71.0
+- `@rollup/rollup-win32-x64-msvc` 4.71.0
+- `@sinclair/typebox` 0.34.52
+- `@sinonjs/commons` 3.0.1
+- `@sinonjs/fake-timers` 15.5.0
+- `@spectrum-icons/ui` 3.7.2
+- `@spectrum-icons/workflow` 4.3.2
+- `@swc/helpers` 0.5.24
+- `@tanstack/react-virtual` 3.11.3
+- `@tanstack/virtual-core` 3.11.3
+- `@types/babel__core` 7.20.5
+- `@types/babel__generator` 7.27.1
+- `@types/babel__template` 7.4.4
+- `@types/babel__traverse` 7.28.0
+- `@types/estree` 1.0.11
+- `@types/istanbul-lib-coverage` 2.0.6
+- `@types/istanbul-lib-report` 3.0.3
+- `@types/istanbul-reports` 3.0.4
+- `@types/json-schema` 7.0.15
+- `@types/node` 26.6.12
+- `@types/prop-types` 15.7.15
+- `@types/react` 18.3.33
+- `@types/react-dom` 18.3.7
+- `@types/stack-utils` 2.0.3
+- `@types/yargs` 17.0.35
+- `@types/yargs-parser` 21.0.3
+- `@ungap/structured-clone` 1.4.0
+- `@unrs/resolver-binding-android-arm-eabi` 1.13.0
+- `@unrs/resolver-binding-android-arm64` 1.13.0
+- `@unrs/resolver-binding-darwin-arm64` 1.13.0
+- `@unrs/resolver-binding-darwin-x64` 1.13.0
+- `@unrs/resolver-binding-freebsd-x64` 1.13.0
+- `@unrs/resolver-binding-linux-arm-gnueabihf` 1.13.0
+- `@unrs/resolver-binding-linux-arm-musleabihf` 1.13.0
+- `@unrs/resolver-binding-linux-arm64-gnu` 1.13.0
+- `@unrs/resolver-binding-linux-arm64-musl` 1.13.0
+- `@unrs/resolver-binding-linux-loong64-gnu` 1.13.0
+- `@unrs/resolver-binding-linux-loong64-musl` 1.13.0
+- `@unrs/resolver-binding-linux-ppc64-gnu` 1.13.0
+- `@unrs/resolver-binding-linux-riscv64-gnu` 1.13.0
+- `@unrs/resolver-binding-linux-riscv64-musl` 1.13.0
+- `@unrs/resolver-binding-linux-s390x-gnu` 1.13.0
+- `@unrs/resolver-binding-linux-x64-gnu` 1.13.0
+- `@unrs/resolver-binding-linux-x64-musl` 1.13.0
+- `@unrs/resolver-binding-openharmony-arm64` 1.13.0
+- `@unrs/resolver-binding-win32-arm64-msvc` 1.13.0
+- `@unrs/resolver-binding-win32-ia32-msvc` 1.13.0
+- `@unrs/resolver-binding-win32-x64-msvc` 1.13.0
+- `@vitejs/plugin-react` 4.7.0
+- `acorn` 8.19.2
+- `acorn-jsx` 5.3.2
+- `agent-base` 6.0.2
+- `ajv` 6.15.0
+- `ansi-escapes` 4.3.2
+- `ansi-regex` 5.0.1, 6.6.0
+- `ansi-styles` 4.3.0, 5.2.0, 6.2.3
+- `any-promise` 1.3.0
+- `anymatch` 3.1.3
+- `arg` 5.0.2
+- `argparse` 1.0.10, 2.0.1
+- `aria-hidden` 1.2.6
+- `array-buffer-byte-length` 1.0.2
+- `array-includes` 3.2.1
+- `array.prototype.findlast` 1.2.5
+- `array.prototype.flat` 1.3.3
+- `array.prototype.flatmap` 1.3.3
+- `array.prototype.tosorted` 1.1.4
+- `arraybuffer.prototype.slice` 1.0.4
+- `async-function` 1.0.0
+- `asynckit` 0.4.0
+- `autoprefixer` 10.7.1
+- `available-typed-arrays` 1.0.7
+- `axios` 1.22.0
+- `babel-jest` 30.5.2
+- `babel-plugin-istanbul` 8.0.0
+- `babel-plugin-jest-hoist` 30.5.0
+- `babel-preset-current-node-syntax` 1.2.0
+- `babel-preset-jest` 30.5.0
+- `balanced-match` 1.0.2, 4.0.4
+- `baseline-browser-mapping` 2.11.44
+- `binary-extensions` 2.3.0
+- `brace-expansion` 1.1.22, 2.1.8, 5.1.6
+- `braces` 3.0.3
+- `browserslist` 4.29.6
+- `bser` 2.1.2
+- `call-bind` 1.0.9
+- `call-bind-apply-helpers` 1.0.2
+- `call-bound` 1.0.4
+- `callsites` 3.1.0
+- `camelcase` 5.3.1, 6.3.0
+- `camelcase-css` 2.0.1
+- `caniuse-lite` 1.0.30001833
+- `chalk` 4.1.2
+- `char-regex` 1.0.2
+- `chokidar` 3.6.0
+- `ci-info` 4.5.0
+- `cjs-module-lexer` 2.3.0
+- `client-only` 0.0.1
+- `cliui` 8.0.1
+- `clsx` 1.2.1, 2.1.1
+- `co` 4.6.0
+- `collect-v8-coverage` 1.0.3
+- `color` 4.2.3
+- `color-convert` 2.0.1
+- `color-name` 1.1.4
+- `color-string` 1.9.1
+- `color2k` 2.2.0
+- `combined-stream` 1.0.8
+- `commander` 4.1.1
+- `compute-scroll-into-view` 3.2.2
+- `concat-map` 0.0.1
+- `convert-source-map` 2.0.0
+- `cookie` 1.1.1
+- `cross-spawn` 7.1.2
+- `csstype` 3.2.4
+- `data-view-buffer` 1.0.2
+- `data-view-byte-length` 1.0.2
+- `data-view-byte-offset` 1.0.1
+- `debug` 4.4.3
+- `decimal.js` 10.6.0
+- `dedent` 1.7.2
+- `deep-is` 0.1.4
+- `deepmerge` 4.3.1
+- `define-data-property` 1.1.4
+- `define-properties` 1.2.1
+- `delayed-stream` 1.0.0
+- `detect-libc` 2.1.2
+- `detect-newline` 3.1.0
+- `didyoumean` 1.2.2
+- `dlv` 1.1.3
+- `doctrine` 2.1.0
+- `dom-helpers` 5.2.1
+- `dunder-proto` 1.0.1
+- `eastasianwidth` 0.2.0
+- `electron-to-chromium` 1.5.506
+- `emittery` 0.13.1
+- `emoji-regex` 8.0.0, 9.2.2
+- `error-ex` 1.3.4
+- `es-abstract` 1.24.2
+- `es-abstract-get` 1.0.0
+- `es-define-property` 1.0.1
+- `es-errors` 1.3.0
+- `es-iterator-helpers` 1.4.0
+- `es-module-lexer` 2.3.2
+- `es-object-atoms` 1.1.2
+- `es-set-tostringtag` 2.1.0
+- `es-shim-unscopables` 1.1.0
+- `es-to-primitive` 1.3.4
+- `esbuild` 0.28.2
+- `escalade` 3.2.0
+- `escape-string-regexp` 2.0.0, 4.0.0
+- `eslint` 9.39.5
+- `eslint-plugin-react` 7.37.5
+- `eslint-plugin-react-hooks` 5.2.0
+- `eslint-scope` 8.4.0
+- `eslint-visitor-keys` 3.4.3, 4.2.1
+- `espree` 10.4.0
+- `esprima` 4.0.1
+- `esquery` 1.7.0
+- `esrecurse` 4.3.0
+- `estraverse` 5.3.0
+- `esutils` 2.0.3
+- `execa` 5.1.1
+- `exit-x` 0.2.2
+- `expect` 30.5.2
+- `fast-deep-equal` 3.1.3
+- `fast-glob` 3.3.3
+- `fast-json-stable-stringify` 2.1.0
+- `fast-levenshtein` 2.0.6
+- `fastq` 1.20.3
+- `fb-watchman` 2.0.4
+- `fdir` 6.5.0
+- `file-entry-cache` 8.0.0
+- `fill-range` 7.1.1
+- `find-up` 4.1.0, 5.0.0
+- `flat` 5.0.2
+- `flat-cache` 4.0.1
+- `flatted` 3.6.1
+- `follow-redirects` 1.16.3
+- `for-each` 0.3.5
+- `foreground-child` 3.3.1
+- `form-data` 4.0.7
+- `fraction.js` 5.3.4
+- `framer-motion` 11.18.2
+- `fsevents` 2.3.3
+- `function-bind` 1.1.2
+- `function.prototype.name` 1.2.0
+- `functions-have-names` 1.2.3
+- `generator-function` 2.0.1
+- `gensync` 1.0.0-beta.2
+- `get-caller-file` 2.0.5
+- `get-intrinsic` 1.3.0
+- `get-package-type` 0.1.0
+- `get-proto` 1.0.1
+- `get-stream` 6.0.1
+- `get-symbol-description` 1.1.0
+- `glob` 10.5.0, 13.0.7
+- `glob-parent` 5.1.2, 6.0.2
+- `globals` 14.0.0, 17.15.0
+- `globalthis` 1.0.4
+- `gopd` 1.2.0
+- `graceful-fs` 4.2.12
+- `has-bigints` 1.1.0
+- `has-flag` 4.0.0
+- `has-property-descriptors` 1.0.2
+- `has-proto` 1.2.0
+- `has-symbols` 1.1.0
+- `has-tostringtag` 1.0.2
+- `hasown` 2.0.4
+- `html-escaper` 2.0.2
+- `https-proxy-agent` 5.0.1
+- `human-signals` 2.1.0
+- `ignore` 5.3.2
+- `import-fresh` 3.3.1
+- `import-local` 3.2.0
+- `imurmurhash` 0.1.4
+- `input-otp` 1.4.1
+- `internal-slot` 1.1.0
+- `intl-messageformat` 10.7.18
+- `is-array-buffer` 3.0.5
+- `is-arrayish` 0.2.1, 0.3.4
+- `is-async-function` 2.1.1
+- `is-bigint` 1.1.0
+- `is-binary-path` 2.1.0
+- `is-boolean-object` 1.2.2
+- `is-callable` 1.2.7
+- `is-core-module` 2.18.0
+- `is-data-view` 1.0.3
+- `is-date-object` 1.1.0
+- `is-document.all` 1.0.0
+- `is-extglob` 2.1.1
+- `is-finalizationregistry` 1.1.1
+- `is-fullwidth-code-point` 3.0.0
+- `is-generator-fn` 2.1.0
+- `is-generator-function` 1.1.2
+- `is-glob` 4.0.3
+- `is-map` 2.0.3
+- `is-negative-zero` 2.0.3
+- `is-number` 7.0.0
+- `is-number-object` 1.1.1
+- `is-regex` 1.2.1
+- `is-set` 2.0.3
+- `is-shared-array-buffer` 1.0.4
+- `is-stream` 2.0.1
+- `is-string` 1.1.1
+- `is-symbol` 1.1.1
+- `is-typed-array` 1.1.15
+- `is-weakmap` 2.0.2
+- `is-weakref` 1.1.1
+- `is-weakset` 2.0.4
+- `isarray` 2.0.5
+- `isexe` 2.0.0
+- `istanbul-lib-coverage` 3.2.2
+- `istanbul-lib-instrument` 6.0.3
+- `istanbul-lib-report` 3.0.1
+- `istanbul-lib-source-maps` 5.0.6
+- `istanbul-reports` 3.2.0
+- `iterator.prototype` 1.1.5
+- `jackspeak` 3.4.3
+- `jest` 30.5.2
+- `jest-changed-files` 30.5.1
+- `jest-circus` 30.5.2
+- `jest-cli` 30.5.2
+- `jest-config` 30.5.2
+- `jest-diff` 30.5.2
+- `jest-docblock` 30.5.0
+- `jest-each` 30.5.2
+- `jest-environment-node` 30.5.2
+- `jest-haste-map` 30.5.1
+- `jest-leak-detector` 30.5.1
+- `jest-matcher-utils` 30.5.2
+- `jest-message-util` 30.5.1
+- `jest-mock` 30.5.2
+- `jest-regex-util` 30.5.0
+- `jest-resolve` 30.5.1
+- `jest-resolve-dependencies` 30.5.2
+- `jest-runner` 30.5.2
+- `jest-runtime` 30.5.2
+- `jest-snapshot` 30.5.2
+- `jest-util` 30.5.1
+- `jest-validate` 30.5.1
+- `jest-watcher` 30.5.2
+- `jest-worker` 30.5.1
+- `jiti` 1.21.7
+- `js-tokens` 4.0.0
+- `js-yaml` 3.15.3, 4.3.3
+- `jsesc` 3.1.0
+- `json-buffer` 3.0.1
+- `json-parse-even-better-errors` 2.3.1
+- `json-schema-traverse` 0.4.1
+- `json-stable-stringify-without-jsonify` 1.0.1
+- `json5` 2.2.3
+- `jsx-ast-utils` 3.3.5
+- `keyv` 4.5.4
+- `leven` 3.1.0
+- `levn` 0.4.1
+- `lilconfig` 3.1.5
+- `lines-and-columns` 1.2.4
+- `locate-path` 5.0.0, 6.0.0
+- `lodash.merge` 4.6.2
+- `loose-envify` 1.4.0
+- `lru-cache` 10.4.3, 11.6.0, 5.1.1
+- `lucide-react` 0.460.0
+- `make-dir` 4.0.0
+- `math-intrinsics` 1.1.0
+- `merge-stream` 2.0.0
+- `merge2` 1.4.1
+- `micromatch` 4.0.8
+- `mime-db` 1.52.0
+- `mime-types` 2.1.35
+- `mimic-fn` 2.1.0
+- `minimatch` 10.2.6, 3.1.5, 9.0.9
+- `minipass` 7.1.3
+- `motion-dom` 11.18.1
+- `motion-utils` 11.18.1
+- `ms` 2.1.3
+- `mz` 2.7.0
+- `nanoid` 3.3.20
+- `napi-postinstall` 0.3.8
+- `natural-compare` 1.4.0
+- `node-addon-api` 7.1.1
+- `node-exports-info` 1.6.2
+- `node-int64` 0.4.0
+- `node-releases` 2.0.69
+- `normalize-path` 3.0.0
+- `npm-run-path` 4.0.1
+- `object-assign` 4.1.1
+- `object-hash` 3.0.0
+- `object-inspect` 1.14.0
+- `object-keys` 1.1.1
+- `object.assign` 4.1.7
+- `object.entries` 1.1.9
+- `object.fromentries` 2.0.8
+- `object.values` 1.2.1
+- `onetime` 5.1.2
+- `optionator` 0.9.4
+- `own-keys` 1.0.2
+- `p-limit` 2.3.0, 3.1.0
+- `p-locate` 4.1.0, 5.0.0
+- `p-try` 2.2.0
+- `package-json-from-dist` 1.0.1
+- `parent-module` 1.0.1
+- `parse-json` 5.2.0
+- `path-exists` 4.0.0
+- `path-key` 3.1.1
+- `path-parse` 1.0.7
+- `path-scurry` 1.11.1, 2.0.2
+- `picocolors` 1.1.1
+- `picomatch` 2.3.2, 4.0.7
+- `pirates` 4.0.7
+- `pkg-dir` 4.2.0
+- `playwright` 1.66.0
+- `playwright-core` 1.66.0
+- `possible-typed-array-names` 1.1.0
+- `postcss` 8.5.35
+- `postcss-import` 15.1.0
+- `postcss-js` 4.1.0
+- `postcss-load-config` 6.0.1
+- `postcss-nested` 6.2.0
+- `postcss-selector-parser` 6.1.6
+- `postcss-value-parser` 4.2.0
+- `prelude-ls` 1.2.1
+- `pretty-format` 30.5.1
+- `prop-types` 15.8.1
+- `punycode` 2.3.1
+- `pure-rand` 7.0.1
+- `queue-microtask` 1.2.3
+- `react` 18.3.1
+- `react-aria` 3.54.0
+- `react-aria-components` 1.23.0
+- `react-dom` 18.3.1
+- `react-is` 16.13.1
+- `react-refresh` 0.17.0
+- `react-router` 7.18.7
+- `react-router-dom` 7.18.7
+- `react-stately` 3.52.0
+- `react-textarea-autosize` 8.5.9
+- `react-transition-group` 4.4.5
+- `read-cache` 1.0.2
+- `readdirp` 3.6.0
+- `reflect.getprototypeof` 1.0.10
+- `regexp.prototype.flags` 1.5.4
+- `require-directory` 2.1.1
+- `resolve` 1.22.14, 2.0.0-next.7
+- `resolve-cwd` 3.0.0
+- `resolve-from` 4.0.0, 5.0.0
+- `reusify` 1.1.0
+- `rollup` 4.71.0
+- `run-parallel` 1.2.0
+- `safe-array-concat` 1.1.4
+- `safe-push-apply` 1.0.0
+- `safe-regex-test` 1.1.0
+- `scheduler` 0.23.2
+- `scroll-into-view-if-needed` 3.0.10
+- `semver` 6.3.2, 7.8.6
+- `set-cookie-parser` 2.7.3
+- `set-function-length` 1.2.2
+- `set-function-name` 2.0.2
+- `set-proto` 1.0.0
+- `shebang-command` 2.0.0
+- `shebang-regex` 3.0.0
+- `side-channel` 1.1.1
+- `side-channel-list` 1.0.1
+- `side-channel-map` 1.0.1
+- `side-channel-weakmap` 1.0.2
+- `signal-exit` 3.0.7, 4.1.0
+- `simple-swizzle` 0.2.4
+- `slash` 3.0.0
+- `source-map-js` 1.3.0
+- `sprintf-js` 1.0.3
+- `stack-utils` 2.0.6
+- `stop-iteration-iterator` 1.1.0
+- `string-length` 4.0.2
+- `string-width` 4.2.3, 5.1.2
+- `string-width-cjs` 4.2.3
+- `string.prototype.matchall` 4.1.0
+- `string.prototype.repeat` 1.0.0
+- `string.prototype.trim` 1.2.11
+- `string.prototype.trimend` 1.0.10
+- `string.prototype.trimstart` 1.0.8
+- `strip-ansi` 6.0.1, 7.2.0
+- `strip-ansi-cjs` 6.0.1
+- `strip-bom` 4.0.0
+- `strip-final-newline` 2.0.0
+- `strip-json-comments` 3.1.1
+- `sucrase` 3.35.1
+- `supports-color` 7.2.0, 8.1.1
+- `supports-preserve-symlinks-flag` 1.0.0
+- `synckit` 0.11.13
+- `tailwind-merge` 2.5.4
+- `tailwind-variants` 0.3.0
+- `tailwindcss` 3.4.19
+- `test-exclude` 7.0.2
+- `thenify` 3.3.1
+- `thenify-all` 1.6.0
+- `tinyglobby` 0.2.17
+- `to-regex-range` 5.0.1
+- `ts-interface-checker` 0.1.13
+- `tslib` 2.9.1
+- `type-check` 0.4.0
+- `type-detect` 4.0.8
+- `type-fest` 0.21.3
+- `typed-array-buffer` 1.0.3
+- `typed-array-byte-length` 1.0.3
+- `typed-array-byte-offset` 1.0.5
+- `typed-array-length` 1.0.8
+- `typescript` 5.9.3
+- `unbox-primitive` 1.1.0
+- `undici-types` 8.9.0
+- `unrs-resolver` 1.13.0
+- `update-browserslist-db` 1.4.0
+- `uri-js` 4.4.1
+- `use-composed-ref` 1.4.0
+- `use-isomorphic-layout-effect` 1.2.1
+- `use-latest` 1.3.0
+- `use-sync-external-store` 1.7.0
+- `util-deprecate` 1.0.2
+- `v8-to-istanbul` 9.3.0
+- `vite` 7.3.8
+- `which` 2.0.2
+- `which-boxed-primitive` 1.1.1
+- `which-builtin-type` 1.2.1
+- `which-collection` 1.0.2
+- `which-typed-array` 1.1.24
+- `word-wrap` 1.2.5
+- `wrap-ansi` 7.0.0, 8.1.0
+- `wrap-ansi-cjs` 7.0.0
+- `write-file-atomic` 5.0.1
+- `y18n` 5.0.8
+- `yallist` 3.1.1
+- `yargs` 17.7.3
+- `yargs-parser` 21.1.1
+- `yocto-queue` 0.1.0
+
+</details>
+
+#### `frontend/otp-ui/package.json`
+
+- **dependencies** @heroui/react@3.2.9, @heroui/styles@3.2.9, react@19.3.1, react-dom@19.3.1, tailwindcss@4.3.5
+- **devDependencies** esbuild@0.28.2
+
+<details><summary>Locked package versions including transitives (49 names)</summary>
+
+- `@esbuild/aix-ppc64` 0.28.2
+- `@esbuild/android-arm` 0.28.2
+- `@esbuild/android-arm64` 0.28.2
+- `@esbuild/android-x64` 0.28.2
+- `@esbuild/darwin-arm64` 0.28.2
+- `@esbuild/darwin-x64` 0.28.2
+- `@esbuild/freebsd-arm64` 0.28.2
+- `@esbuild/freebsd-x64` 0.28.2
+- `@esbuild/linux-arm` 0.28.2
+- `@esbuild/linux-arm64` 0.28.2
+- `@esbuild/linux-ia32` 0.28.2
+- `@esbuild/linux-loong64` 0.28.2
+- `@esbuild/linux-mips64el` 0.28.2
+- `@esbuild/linux-ppc64` 0.28.2
+- `@esbuild/linux-riscv64` 0.28.2
+- `@esbuild/linux-s390x` 0.28.2
+- `@esbuild/linux-x64` 0.28.2
+- `@esbuild/netbsd-arm64` 0.28.2
+- `@esbuild/netbsd-x64` 0.28.2
+- `@esbuild/openbsd-arm64` 0.28.2
+- `@esbuild/openbsd-x64` 0.28.2
+- `@esbuild/openharmony-arm64` 0.28.2
+- `@esbuild/sunos-x64` 0.28.2
+- `@esbuild/win32-arm64` 0.28.2
+- `@esbuild/win32-ia32` 0.28.2
+- `@esbuild/win32-x64` 0.28.2
+- `@heroui/react` 3.2.9
+- `@heroui/styles` 3.2.9
+- `@internationalized/date` 3.12.4
+- `@internationalized/number` 3.6.10
+- `@internationalized/string` 3.2.10
+- `@react-types/shared` 3.37.1
+- `@swc/helpers` 0.5.24
+- `aria-hidden` 1.2.6
+- `client-only` 0.0.1
+- `clsx` 2.1.1
+- `esbuild` 0.28.2
+- `input-otp` 1.5.0
+- `react` 19.3.1
+- `react-aria` 3.54.0
+- `react-aria-components` 1.23.0
+- `react-dom` 19.3.1
+- `react-stately` 3.52.0
+- `scheduler` 0.28.0
+- `tailwind-variants` 4.1.0
+- `tailwindcss` 4.3.5
+- `tslib` 2.9.1
+- `tw-animate-css` 1.4.0
+- `use-sync-external-store` 1.7.0
+
+</details>

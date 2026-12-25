@@ -62,8 +62,10 @@ public class EmailService {
     private final StudentRepository studentRepository;
     private final StudentEventRepository studentEventRepository;
 
-    @Value("${spring.mail.username:}")
+    @Value("${app.mail.from}")
     private String fromEmail;
+    @Value("${spring.mail.properties.mail.smtp.auth:true}")
+    private boolean smtpAuth;
 
     @Value("${spring.mail.password:}")
     private String mailPassword;
@@ -88,7 +90,8 @@ public class EmailService {
     }
 
     public boolean isMailConfigured() {
-        return fromEmail != null && !fromEmail.isBlank() && mailPassword != null && !mailPassword.isBlank();
+        return fromEmail != null && !fromEmail.isBlank()
+                && (!smtpAuth || (mailPassword != null && !mailPassword.isBlank()));
     }
 
     public Map<String, Object> getMailStatus() {
@@ -144,7 +147,8 @@ public class EmailService {
                     var helper = new MimeMessageHelper(message, true, "UTF-8");
                     helper.setFrom(fromEmail);
                     helper.setTo(to);
-                    helper.setSubject("[" + mainEventName + "] " + subject.replaceAll("[\\r\\n]", " "));
+                    String prefix = "LOGIN_MAIL".equals(kind) ? "" : "[" + mainEventName + "] ";
+                    helper.setSubject(prefix + subject.replaceAll("[\\r\\n]", " "));
                     String html = "<div style='background:#EDF2F8;padding:24px;font:16px/1.6 Arial;color:#363D4E'>"
                             + "<div style='max-width:580px;margin:auto;background:white;padding:28px;border-radius:22px'>"
                             + "<b>BOOTFETE 2027 · MCA</b><h2>" + escapeHtml(subject) + "</h2>"
@@ -171,11 +175,13 @@ public class EmailService {
 
     @Async
     public void sendCode(Long id, String hash, String email, String name, String username,
-                         String event, String code, int minutes) {
-        String body = "Hi " + name + ",\n\n" + (event == null ? "" : "Event Head · " + event + "\n")
+                         String event, String code, int minutes, java.time.Instant expires) {
+        String deadline = java.time.format.DateTimeFormatter.ofPattern("h:mm:ss a", java.util.Locale.ENGLISH)
+                .withZone(java.time.ZoneId.of("Asia/Kolkata")).format(expires);
+        String body = "Hi " + name + ",\n\n" + (event == null ? "" : "Event · " + event + "\n")
                 + "User ID: " + username + "\nYour OTP: " + code + "\nUse once within " + minutes
-                + " minutes. No password is needed.\nSign in at " + frontendUrl + "/login";
-        boolean sent = deliver(email, "Your sign-in code", body, "LOGIN_MAIL", id.toString());
+                + " minutes. Expires at " + deadline + " IST. No password is needed.\nSign in at " + frontendUrl + "/login";
+        boolean sent = deliver(email, "BOOTFETE 2027 login code", body, "LOGIN_MAIL", id.toString());
         transaction.executeWithoutResult(tx -> users.findLockedById(id).ifPresent(u -> u.delivered(hash, sent)));
     }
 
@@ -186,7 +192,8 @@ public class EmailService {
             if (!registrationRepository.existsByIdAndStatusAndConfirmedAt(
                     p.registrationId(), RegistrationStatus.CONFIRMED, p.confirmedAt())) return;
             StringBuilder body = new StringBuilder("Hi " + recipient.studentName() + ",\n\nYou're confirmed for "
-                    + p.eventTitle() + " · ₹" + p.price() + " · " + p.registrationCode() + ".\nUser ID: " + recipient.username()
+                    + p.eventTitle() + " · " + p.registrationCode() + ".\nUser ID: " + recipient.username()
+                    + "\nRegistration costs ₹150 per participant, once across all events."
                     + "\nSign in with the OTP sent to your registered email.\n");
             if (p.teamName() != null) {
                 body.append("\nTeam: ").append(p.teamName()).append(" · ").append(p.teamCode()).append("\n")
@@ -224,7 +231,7 @@ public class EmailService {
         if (!isMailConfigured()) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "SMTP password (MAIL_PASSWORD) is not configured for " + fromEmail
+                    "Email delivery is not configured"
             );
         }
 
@@ -281,7 +288,7 @@ public class EmailService {
         if (event.getRounds() == null) return List.of();
         return event.getRounds().stream()
                 .map(r -> new RoundSummaryLine(
-                        r.getRoundType().name(),
+                        r.getRoundType().label(),
                         r.getRoundDate().toString(),
                         r.getStartTime().format(TIME_FMT),
                         r.getEndTime().format(TIME_FMT),

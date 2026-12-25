@@ -69,12 +69,88 @@ public class RegistrationValidationService {
         this.auditService = auditService;
     }
 
+    // One transaction for the entire roster. Each event uses its own participating leader.
+    @CacheEvict(value = CacheConfig.CACHE_PUBLIC_EVENTS, allEntries = true)
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public List<RegistrationDto.RegisterBatchResponse> registerDepartment(RegistrationDto.DepartmentRequest request) {
+        var violations = validator.validate(request);
+        if (!violations.isEmpty())
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, violations.iterator().next().getMessage());
+        var first = request.members().get(0).student();
+        if ("Other".equalsIgnoreCase(first.department().trim()))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter the department name");
+        if (first.college() == null || first.college().isBlank())
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "College is required");
+        var rolls = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        var emails = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        var groups = new TreeMap<Long, List<RegistrationDto.DepartmentEntry>>();
+        for (var entry : request.members()) {
+            var s = entry.student();
+            if (entry.eventDetails() != null && !entry.eventIds().containsAll(entry.eventDetails().keySet()))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Details must belong to selected events");
+            if (s.college() == null || !first.college().trim().equalsIgnoreCase(s.college().trim())
+                    || !first.department().trim().equalsIgnoreCase(s.department().trim()))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use one college and department");
+            if (!rolls.add(s.registerNo().trim()) || !emails.add(s.email().trim()))
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Duplicate department member: " + s.name());
+            if (new HashSet<>(entry.eventIds()).size() != entry.eventIds().size())
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Duplicate event for " + s.name());
+            for (Long id : entry.eventIds()) groups.computeIfAbsent(id, key -> new ArrayList<>()).add(entry);
+        }
+        var events = groups.keySet().stream().map(id -> eventRepository.findLockedById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown event"))).toList();
+        var ids = request.members().stream().map(RegistrationDto.DepartmentEntry::student)
+                .sorted(Comparator.comparing(s -> s.registerNo().trim(), String.CASE_INSENSITIVE_ORDER))
+                .map(studentResolutionHelper::resolveSafely).sorted().toList();
+        var students = studentRepository.findAllByIdInOrderByIdAscForUpdate(ids);
+        if (students.size() != ids.size() || students.stream().anyMatch(s ->
+                !first.college().trim().equalsIgnoreCase(s.getCollege())
+                || !first.department().trim().equalsIgnoreCase(s.getDepartment())))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Check the college and department of existing students");
+
+        var results = new ArrayList<RegistrationDto.RegisterBatchResponse>();
+        for (Event event : events) {
+            var roster = groups.get(event.getId());
+            if (event.getEventType() == EventType.TEAM) {
+                results.add(registerRoster(event, roster, request.shift()));
+            } else {
+                for (var entry : roster) results.add(registerRoster(event, List.of(entry), request.shift()));
+            }
+        }
+        return results;
+    }
+
+    private RegistrationDto.RegisterBatchResponse registerRoster(Event event, List<RegistrationDto.DepartmentEntry> roster, String shift) {
+        var lead = roster.get(0);
+        var s = lead.student();
+        var others = roster.stream().skip(1).map(RegistrationDto.DepartmentEntry::student).toList();
+        String teamName = event.getEventType() == EventType.TEAM ? s.department().trim() + " - " + s.registerNo().trim() : null;
+        var req = new RegistrationDto.RegisterRequest(s.name(), s.registerNo(), s.college(), s.department(),
+                s.year(), s.email(), s.phone(), List.of(event.getId()), teamName, null, others, false, null, lead.formAnswers());
+        try {
+            Map<String, String> details = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            for (var member : roster) {
+                String value = member.eventDetails() == null ? null : member.eventDetails().get(event.getId());
+                if (value != null && !value.isBlank()) details.put(member.student().registerNo().trim(), value.strip());
+            }
+            return validateAndRegister(req, RegistrationSource.WEBSITE, null, shift, details);
+        } catch (ResponseStatusException ex) {
+            throw new ResponseStatusException(ex.getStatusCode(), event.getTitle() + " / " + s.name() + " — " + ex.getReason());
+        }
+    }
+
     @CacheEvict(value = CacheConfig.CACHE_PUBLIC_EVENTS, allEntries = true)
     @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public RegistrationDto.RegisterBatchResponse validateAndRegister(
             RegistrationDto.RegisterRequest req,
             RegistrationSource source,
             AuthenticatedUser actor) {
+        return validateAndRegister(req, source, actor, null, Map.of());
+    }
+
+    private RegistrationDto.RegisterBatchResponse validateAndRegister(
+            RegistrationDto.RegisterRequest req, RegistrationSource source, AuthenticatedUser actor,
+            String shift, Map<String, String> details) {
 
         var violations = validator.validate(req);
         if (!violations.isEmpty()) {
@@ -97,8 +173,8 @@ public class RegistrationValidationService {
                 .filter(Objects::nonNull)
                 .distinct()
                 .toList();
-        if (uniqueEventIds.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select at least one event");
+        if (uniqueEventIds.size() != req.eventIds().size()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Already registered for this event");
         }
         if (uniqueEventIds.size() > MAX_EVENTS_PER_STUDENT) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Maximum 2 events allowed");
@@ -122,10 +198,6 @@ public class RegistrationValidationService {
         }
 
         boolean hasTeamEvent = orderedEvents.stream().anyMatch(e -> e.getEventType() == EventType.TEAM);
-        boolean hasIndividualEvent = orderedEvents.stream().anyMatch(e -> e.getEventType() == EventType.INDIVIDUAL);
-        if (hasTeamEvent && hasIndividualEvent && orderedEvents.size() > 1) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please register Individual and Team events separately");
-        }
 
         // Resolve existing team if teamCode is provided
         Team existingTeam = null;
@@ -147,13 +219,12 @@ public class RegistrationValidationService {
 
         // Build deduplicated participant list (leader + members)
         List<RegistrationDto.MemberInput> participantInputs = buildParticipantInputs(req, existingTeam);
-        boolean isMultiMemberRequest = participantInputs.size() > 1 || hasTeamEvent;
 
         if (hasTeamEvent && existingTeam == null && (req.teamName() == null || req.teamName().isBlank())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Team name is required");
         }
         for (Event ev : orderedEvents) {
-            if (ev.getEventType() == EventType.INDIVIDUAL && participantInputs.size() > 1) {
+            if (!hasTeamEvent && participantInputs.size() > 1) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
                         ev.getTitle() + " is an INDIVIDUAL event (only 1 participant allowed)"
@@ -169,7 +240,7 @@ public class RegistrationValidationService {
             }
         }
 
-        // Step 1: Resolve each student in the registration transaction, then acquire sorted PESSIMISTIC_WRITE locks
+        // Resolve each student in the registration transaction, then lock in ID order.
         List<Long> resolvedStudentIds = new ArrayList<>();
         for (RegistrationDto.MemberInput mi : participantInputs) {
             resolvedStudentIds.add(studentResolutionHelper.resolveSafely(mi));
@@ -191,9 +262,14 @@ public class RegistrationValidationService {
         Student leaderStudent = studentById.get(resolvedStudentIds.get(0));
         List<Student> orderedParticipants = resolvedStudentIds.stream().map(studentById::get).toList();
 
-        checkSlots(existingTeam,orderedParticipants,orderedEvents,isMultiMemberRequest);
+        // A mixed request enters only the primary student in the individual event.
+        Map<Event, List<Student>> rosters = new LinkedHashMap<>();
+        for (Event event : orderedEvents) {
+            rosters.put(event, event.getEventType() == EventType.TEAM ? orderedParticipants : List.of(leaderStudent));
+        }
+        validateRegistration(existingTeam, rosters);
 
-        // Step 4: Create Team (if TEAM event and no existingTeam)
+        // Create a new team only after all rosters pass validation.
         Team teamToUse = existingTeam;
         if (hasTeamEvent && teamToUse == null) {
             teamToUse = new Team();
@@ -211,7 +287,7 @@ public class RegistrationValidationService {
             teamToUse = teamRepository.save(teamToUse);
         }
 
-        // Step 5: Persist Registration + StudentEvent rows atomically in ONE transaction
+        // Persist exactly the rosters that were validated.
         List<RegistrationDto.RegistrationView> createdViews = new ArrayList<>();
         for (Event ev : orderedEvents) {
             Registration reg = new Registration();
@@ -222,6 +298,7 @@ public class RegistrationValidationService {
                 reg.setFormAnswers(forms.validateAnswers(ev, req.formAnswers()));
             }
             reg.setStudent(leaderStudent);
+            reg.setDepartmentShift(shift);
             reg.setTeam(ev.getEventType() == EventType.TEAM ? teamToUse : null);
             reg.setStatus(RegistrationStatus.PENDING);
             reg.setSource(override ? RegistrationSource.ADMIN_OVERRIDE : source);
@@ -231,16 +308,17 @@ public class RegistrationValidationService {
             }
             Registration savedReg = registrationRepository.save(reg);
 
-            for (Student st : orderedParticipants) {
+            for (Student st : rosters.get(ev)) {
                 StudentEvent se = studentEventRepository.findByStudentIdAndEventId(st.getId(), ev.getId())
                         .orElseGet(StudentEvent::new);
                 if (se.getId() != null && se.getStatus().consumesSlot()) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Already registered for this event");
+                    throw duplicateRegistration(st, ev);
                 }
                 se.setCheckedIn(false);
                 se.setCheckedInAt(null);
                 se.setCheckedInBy(null);
                 se.setStudent(st);
+                se.setEventDetails(details.get(st.getRegisterNo()));
                 se.setEvent(ev);
                 se.setRegistration(savedReg);
                 se.setTeam(ev.getEventType() == EventType.TEAM ? teamToUse : null);
@@ -271,11 +349,14 @@ public class RegistrationValidationService {
                 .collect(java.util.stream.Collectors.joining("\n"));
         mail.runAfterCommit(() -> mail.alertAdmin("New registrations",
                 "Pending entries from "+source+"\n"+summary,createdViews.get(0).id().toString()));
+        // A saved team code identifies the roster. It does not grant another private link.
+        String issuedToken = source == RegistrationSource.WEBSITE && existingTeam == null && teamToUse != null
+                ? teamToUse.getAccessToken() : null;
         return new RegistrationDto.RegisterBatchResponse(
                 createdViews,
                 teamToUse != null ? teamToUse.getTeamCode() : null,
-                teamToUse != null ? teamToUse.getAccessToken() : null,
-                teamToUse != null ? "/team/" + teamToUse.getAccessToken() : null
+                issuedToken,
+                issuedToken == null ? null : "/team/" + issuedToken
         );
     }
 
@@ -296,92 +377,75 @@ public class RegistrationValidationService {
         var roster=studentRepository.findAllByIdInOrderByIdAscForUpdate(ids);
         if (roster.stream().anyMatch(Student::isArchived))
             throw new ResponseStatusException(HttpStatus.CONFLICT,"Archived student");
-        checkSlots(team,roster,List.of(event),team!=null);
+        validateRegistration(team, Map.of(event, roster));
         checkDepartment(event,reg.getStudent());
     }
 
     private void checkDepartment(Event event,Student leader) {
-        if ("Marketing".equalsIgnoreCase(event.getTitle()) && registrationRepository.departmentEntered(
+        if ("Marketing".equalsIgnoreCase(event.getBaseTitle()) && registrationRepository.departmentEntered(
                 event.getId(),leader.getDepartment(),leader.getCollege()))
-            throw new ResponseStatusException(HttpStatus.CONFLICT,"Marketing allows one team per college department");
+            throw new ResponseStatusException(HttpStatus.CONFLICT,event.getTitle() + " allows one team per college department");
     }
 
-    private void checkSlots(Team existingTeam,List<Student> orderedParticipants,List<Event> orderedEvents,
-                            boolean isMultiMemberRequest) {
-        // Step 2: Validate Team Rules (if team already exists)
-        if (existingTeam != null) {
-            long teamActiveCount = registrationRepository.countByTeamIdAndStatusIn(existingTeam.getId(), ACTIVE_STATUSES);
-            if (teamActiveCount + orderedEvents.size() > MAX_EVENTS_PER_TEAM) {
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT,
-                        "Maximum 2 events allowed for team " + existingTeam.getTeamName()
-                );
+    private void validateRegistration(Team team, Map<Event, List<Student>> rosters) {
+        var ids = rosters.values().stream().flatMap(List::stream).map(Student::getId).distinct().toList();
+        Map<Long, List<Event>> schedule = new HashMap<>();
+        for (StudentEvent link : studentEventRepository.findByStudentIdInAndStatusIn(ids, ACTIVE_STATUSES)) {
+            schedule.computeIfAbsent(link.getStudent().getId(), id -> new ArrayList<>()).add(link.getEvent());
+        }
+
+        // Report a duplicate before a capacity error, even when the team is full.
+        for (var entry : rosters.entrySet()) {
+            Event event = entry.getKey();
+            for (Student student : entry.getValue()) {
+                if (schedule.getOrDefault(student.getId(), List.of()).stream()
+                        .anyMatch(existing -> existing.getId().equals(event.getId()))) {
+                    throw duplicateRegistration(student, event);
+                }
             }
         }
 
-        // Step 3: Validate EVERY participant against existing active registrations AND pairwise among requested events
-        var activeByStudent = studentEventRepository.findByStudentIdInAndStatusIn(
-                orderedParticipants.stream().map(Student::getId).toList(), ACTIVE_STATUSES).stream()
-                .collect(java.util.stream.Collectors.groupingBy(se -> se.getStudent().getId()));
-
-        List<Event> acceptedInBatch = new ArrayList<>();
-        for (Event newEvent : orderedEvents) {
-            for (Student st : orderedParticipants) {
-                List<StudentEvent> existingActive = activeByStudent.getOrDefault(st.getId(),List.of());
-
-                // Duplicate registration check
-                boolean alreadyRegistered = existingActive.stream()
-                        .anyMatch(se -> se.getEvent().getId().equals(newEvent.getId()))
-                        || acceptedInBatch.stream().anyMatch(e -> e.getId().equals(newEvent.getId()));
-                if (alreadyRegistered) {
-                    String msg = isMultiMemberRequest
-                            ? "Already registered for this event (" + st.getName() + ")"
-                            : "Already registered for this event";
-                    throw new ResponseStatusException(HttpStatus.CONFLICT, msg);
-                }
-
-                // Max 2 events check
-                if (existingActive.size() + acceptedInBatch.size() + 1 > MAX_EVENTS_PER_STUDENT) {
-                    String msg = isMultiMemberRequest
-                            ? "Maximum 2 events allowed (" + st.getName() + ")"
-                            : "Maximum 2 events allowed";
-                    throw new ResponseStatusException(HttpStatus.CONFLICT, msg);
-                }
-
-                // Round overlap check against ALL existing active events
-                for (StudentEvent existingSe : existingActive) {
-                    assertNoRoundOverlap(st, newEvent, existingSe.getEvent());
-                }
-
-                // Round overlap check against previously accepted events in this same request
-                for (Event batchEv : acceptedInBatch) {
-                    assertNoRoundOverlap(st, newEvent, batchEv);
-                }
+        if (team != null) {
+            long added = rosters.keySet().stream().filter(e -> e.getEventType() == EventType.TEAM).count();
+            long active = registrationRepository.countByTeamIdAndStatusIn(team.getId(), ACTIVE_STATUSES);
+            if (active + added > MAX_EVENTS_PER_TEAM) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Maximum 2 events allowed for team " + team.getTeamName());
             }
-            acceptedInBatch.add(newEvent);
+        }
+
+        for (var entry : rosters.entrySet()) {
+            Event event = entry.getKey();
+            for (Student student : entry.getValue()) {
+                List<Event> attending = schedule.computeIfAbsent(student.getId(), id -> new ArrayList<>());
+                String prefix = event.getEventType() == EventType.TEAM ? student.getName() + " — " : "";
+                if (attending.size() >= MAX_EVENTS_PER_STUDENT) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, prefix + "Maximum 2 events allowed");
+                }
+                for (Event existing : attending) {
+                    for (Round round : existing.getRounds()) {
+                        if (event.getRounds().stream().anyMatch(round::overlapsTime)) {
+                            String range = round.getStartTime().format(TIME_FMT) + "-" + round.getEndTime().format(TIME_FMT);
+                            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                    prefix + "Time clash with " + existing.getTitle() + " (" + range + ")");
+                        }
+                    }
+                }
+                attending.add(event);
+            }
         }
     }
 
-    private void assertNoRoundOverlap(Student student, Event newEvent, Event existingEvent) {
-        List<Round> newRounds = newEvent.getRounds() != null ? newEvent.getRounds() : List.of();
-        List<Round> existingRounds = existingEvent.getRounds() != null ? existingEvent.getRounds() : List.of();
-
-        for (Round nr : newRounds) {
-            for (Round er : existingRounds) {
-                if (nr.overlapsTime(er)) {
-                    String range = er.getStartTime().format(TIME_FMT) + "-" + er.getEndTime().format(TIME_FMT);
-                    throw new ResponseStatusException(
-                            HttpStatus.CONFLICT,
-                            student.getName() + " clashes with " + existingEvent.getTitle() + " (" + range + ")"
-                    );
-                }
-            }
-        }
+    private ResponseStatusException duplicateRegistration(Student student, Event event) {
+        return new ResponseStatusException(HttpStatus.CONFLICT, event.getEventType() == EventType.TEAM
+                ? student.getName() + " is already in a team for this event"
+                : "Already registered for this event");
     }
 
     private List<RegistrationDto.MemberInput> buildParticipantInputs(RegistrationDto.RegisterRequest req, Team existingTeam) {
         if (existingTeam != null && (req.members() == null || req.members().isEmpty())) {
             return existingTeam.getMembers().stream()
+                    .sorted(java.util.Comparator.comparing(TeamMember::isLeader).reversed())
                     .map(tm -> {
                         Student s = tm.getStudent();
                         return new RegistrationDto.MemberInput(

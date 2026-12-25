@@ -29,9 +29,9 @@ public class CacheConfig implements CachingConfigurer {
 
     private static final Logger log = LoggerFactory.getLogger(CacheConfig.class);
 
-    public static final String CACHE_PUBLIC_EVENTS = "publicEvents-v21";
-    public static final String CACHE_PUBLIC_SCHEDULE = "publicSchedule-v21";
-    public static final String CACHE_VENUES = "venues";
+    public static final String CACHE_PUBLIC_EVENTS = "publicEvents-v22";
+    public static final String CACHE_PUBLIC_SCHEDULE = "publicSchedule-v22";
+    public static final String CACHE_VENUES = "venues-v22";
 
     @Bean
     @ConditionalOnProperty(name = "spring.cache.type", havingValue = "redis")

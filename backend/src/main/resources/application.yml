@@ -1,4 +1,5 @@
 server:
+  shutdown: graceful
   port: ${PORT:8080}
   tomcat:
     threads:
@@ -52,10 +53,10 @@ spring:
     properties:
       mail:
         smtp:
-          auth: true
+          auth: ${MAIL_SMTP_AUTH:true}
           starttls:
-            enable: true
-            required: true
+            enable: ${MAIL_STARTTLS:true}
+            required: ${MAIL_STARTTLS:true}
           connectiontimeout: 10000
           timeout: 15000
           writetimeout: 15000
@@ -63,13 +64,14 @@ spring:
             checkserveridentity: true
 
 app:
+  mail:
+    from: ${MAIL_FROM:${spring.mail.username:}}
   event:
     name: BOOTFETE
     department: Master of Computer Application
     college: Bishop Heber College, Trichy
     date: 20/01/2027
     venue: CS Block, Bishop Heber College, Trichy
-    lunch-break: 12:30 PM - 01:30 PM
   jwt:
     secret: ${JWT_SECRET}
     expiration-ms: ${JWT_EXPIRATION_MS:86400000}

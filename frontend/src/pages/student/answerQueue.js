@@ -32,5 +32,5 @@ export function createAnswerQueue(write, onSaving, onError) {
     timer = setTimeout(() => flush().catch(onError), delay);
   }
 
-  return { enqueue, flush };
+  return { enqueue, flush, hasPending: () => pending.size > 0 };
 }

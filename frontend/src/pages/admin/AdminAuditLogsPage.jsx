@@ -1,23 +1,22 @@
 import RecordActions from '../../components/common/RecordActions';
 import { useEffect, useState } from 'react';
-import { MessageSquare, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { MessageSquare } from 'lucide-react';
 import AdminLayout from '../../components/admin/AdminLayout';
 import EventMessagesPanel from '../../components/common/EventMessagesPanel';
 import client, { formatApiError } from '../../api/client';
 import {
   BoardCard,
   Button,
-  EmptyState,
+  Input, DataTable,
   LoadingState,
   Select,
   SurfaceCard,
-  TagChip,
   ToastBanner,
   WellColumn,
 } from '../../components/ui';
 
-export default function AdminAuditLogsPage() {
-  const [tab, setTab] = useState('overrides');
+export default function AdminAuditLogsPage({ messages = false }) {
+  const [tab, setTab] = useState(messages ? 'messages' : new URLSearchParams(window.location.search).has('attendance') ? 'attendance' : 'all');
   const [logs, setLogs] = useState([]);
   const [allMessages, setAllMessages] = useState([]);
   const [events, setEvents] = useState([]);
@@ -25,25 +24,32 @@ export default function AdminAuditLogsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  const [query, setQuery] = useState('');
   useEffect(() => {
+    let active = true;
     setLoading(true);
-    Promise.all([
-      client.get('/api/admin/audit-logs/overrides'),
-      client.get('/api/admin/audit-logs'),
-      client.get('/api/messages/admin/all'),
-      client.get('/api/admin/events'),
-    ])
-      .then(([ovRes, allRes, msgRes, evRes]) => {
-        setLogs(tab === 'overrides' ? ovRes.data || [] : allRes.data || []);
-        setAllMessages(msgRes.data || []);
-        const evList = evRes.data || [];
-        setEvents(evList);
-        if (evList.length > 0 && !selectedEventId) setSelectedEventId(String(evList[0].id));
-      })
-      .catch((err) => setError(formatApiError(err, 'Failed to load audit & message logs')))
-      .finally(() => setLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab]);
+    setError('');
+    async function load() {
+      try {
+        if (messages) {
+          const [activity, choices] = await Promise.all([client.get('/api/messages/admin/all'), client.get('/api/admin/events')]);
+          if (!active) return;
+          setAllMessages(activity.data);
+          setEvents(choices.data);
+          setSelectedEventId(String(choices.data[0]?.id || ''));
+        } else {
+          const { data } = await client.get('/api/admin/audit-logs' + (tab === 'overrides' ? '/overrides' : ''));
+          if (active) setLogs(tab === 'attendance' ? data.filter(l => l.action.startsWith('ATTENDANCE_')) : data);
+        }
+      } catch (err) { if (active) setError(formatApiError(err)); }
+      finally { if (active) setLoading(false); }
+    }
+    load();
+    return () => { active = false; };
+  }, [tab, messages]);
+
+  const matches = logs.filter(l => [l.action,l.details,l.actorRole,l.actorUserId,l.entityType,l.entityId,l.reason]
+    .join(' ').toLowerCase().includes(query.trim().toLowerCase()));
 
   return (
     <AdminLayout>
@@ -51,17 +57,17 @@ export default function AdminAuditLogsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="font-display font-extrabold text-2xl text-[#1E2432]">
-              Audit Logs, Overrides &amp; Messages
+              {messages ? 'Messages' : 'Activity Logs'}
             </h1>
             <p className="text-xs text-[#525E72]">
-              Track every rule/approval override (who, what, when, reason) and message any event head or participant.
+              {messages ? 'Contact an event head or participant.' : 'Review the latest 100 actions, filter them by attendance or browse all overrides.'}
             </p>
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          {!messages && <div className="flex flex-wrap gap-1.5">
             {[
               { id: 'overrides', label: 'Rule Overrides' },
-              { id: 'all', label: 'Full Audit Trail' },
-              { id: 'messages', label: 'Message Anyone' },
+              { id: 'all', label: 'Recent activity' },
+              { id: 'attendance', label: 'Attendance' },
             ].map((t) => (
               <Button
                 key={t.id}
@@ -72,7 +78,7 @@ export default function AdminAuditLogsPage() {
                 {t.label}
               </Button>
             ))}
-          </div>
+          </div>}
         </div>
 
         <ToastBanner tone="error" message={error} onClose={() => setError('')} />
@@ -117,41 +123,17 @@ export default function AdminAuditLogsPage() {
               </div>
             </WellColumn>
           </div>
-        ) : logs.length === 0 ? (
-          <EmptyState
-            icon={ShieldCheck}
-            title="No audit entries yet"
-            description="Overrides and administrative actions appear here automatically."
-          />
         ) : (
-          <WellColumn
-            icon={tab === 'overrides' ? ShieldAlert : ShieldCheck}
-            title={tab === 'overrides' ? 'Admin Rule & Approval Overrides' : 'System Audit Trail'}
-            count={logs.length}
-          >
-            <div className="space-y-2.5">
-              {logs.map((l) => (
-                <BoardCard key={l.id} accent={l.overrideFlag ? 'warning' : 'obsidian'}>
-                  <div className="text-xs space-y-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-[#1E2432]">{l.action}</span>
-                        <TagChip>{l.actorType} #{l.actorId ?? 'system'}</TagChip>
-                        {l.overrideFlag && <TagChip tone="warning">OVERRIDE</TagChip>}
-                      </div>
-                      <span className="text-[11px] text-[#5E6B80]">
-                        {l.createdAt ? new Date(l.createdAt).toLocaleString() : ''}
-                      </span>
-                    </div>
-                    <div className="text-[#525E72]">
-                      Target: {l.entityType} ({l.entityId}) — {l.details}
-                    </div>
-                    {l.reason && <div className="text-[#92400E] font-semibold">Reason: {l.reason}</div>}
-                  </div>
-                </BoardCard>
-              ))}
-            </div>
-          </WellColumn>
+          <div className="space-y-4">
+            <Input type="search" aria-label="Search activity" placeholder="Action, actor ID or registration code" value={query} onChange={e => setQuery(e.target.value)} className="max-w-sm"/>
+            <DataTable key={tab + query} rows={matches} emptyMessage="No matching activity." columns={[
+              { key:'createdAt', label:'Date and time', render:l => new Date(l.createdAt).toLocaleString() },
+              { key:'action', label:'Activity', render:l => <strong>{l.action.replaceAll('_',' ')}</strong> },
+              { key:'actor', label:'Actor', render:l => (l.actorRole || 'System') + (l.actorUserId ? ' #' + l.actorUserId : '') },
+              { key:'entity', label:'Record', render:l => [l.entityType,l.entityId].join(' ') },
+              { key:'details', label:'Details', render:l => <>{l.details}<small>{l.reason}</small></> },
+            ]}/>
+          </div>
         )}
       </div>
     </AdminLayout>

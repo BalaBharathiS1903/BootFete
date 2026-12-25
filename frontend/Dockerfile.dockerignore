@@ -1,0 +1,14 @@
+**
+!frontend/
+!frontend/**
+!backend/src/main/resources/festival.json
+frontend/**/node_modules
+frontend/**/dist
+frontend/**/.env*
+frontend/**/*.log
+frontend/**/*.key
+frontend/**/*.pem
+frontend/**/*.p12
+frontend/qa
+frontend/**/*.test.js
+frontend/playwright*

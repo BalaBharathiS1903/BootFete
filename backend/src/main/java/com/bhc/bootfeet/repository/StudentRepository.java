@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Optional;
 
 public interface StudentRepository extends JpaRepository<Student, Long> {
+    long countByArchivedFalse();
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Student> findLockedByEmail(String email);
     Optional<Student> findByRegisterNoIgnoreCase(String registerNo);

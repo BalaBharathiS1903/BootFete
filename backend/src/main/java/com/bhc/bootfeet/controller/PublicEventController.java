@@ -2,7 +2,7 @@ package com.bhc.bootfeet.controller;
 
 import com.bhc.bootfeet.dto.EventDto;
 import com.bhc.bootfeet.service.EventScheduleService;
-import org.springframework.beans.factory.annotation.Value;
+import com.bhc.bootfeet.config.FestivalProgram;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -16,12 +16,6 @@ import java.util.Map;
 public class PublicEventController {
 
     private final EventScheduleService eventScheduleService;
-
-    @Value("${app.event.lunch-break:12:30 PM - 01:30 PM}")
-    private String lunchBreak;
-
-    @Value("${app.event.date:20/01/2027}")
-    private String festDate;
 
     public PublicEventController(EventScheduleService eventScheduleService) {
         this.eventScheduleService = eventScheduleService;
@@ -43,8 +37,9 @@ public class PublicEventController {
     @GetMapping("/schedule")
     public Map<String, Object> getSchedule() {
         return Map.of(
-                "festDate", festDate,
-                "lunchBreak", lunchBreak,
+                "festDate", FestivalProgram.DAY.date().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")),
+                "lunchBreak", FestivalProgram.DAY.lunchBreak(),
+                "lunchStart", FestivalProgram.DAY.lunchStart(),
                 "rounds", eventScheduleService.getPublicSchedule(),
                 "venues", eventScheduleService.listVenues()
         );

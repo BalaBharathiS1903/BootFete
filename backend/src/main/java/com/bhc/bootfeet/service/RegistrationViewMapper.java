@@ -97,13 +97,17 @@ public class RegistrationViewMapper {
                 st.getName(),
                 st.getCollege(),
                 st.getDepartment(),
+                r.getDepartmentShift(),
+                regLinks.stream().filter(link -> link.getEventDetails() != null)
+                        .map(link -> new RegistrationDto.ParticipantDetail(link.getStudent().getName(), link.getEventDetails()))
+                        .toList(),
                 st.getYear(),
                 st.getEmail(),
                 phone(st.getPhone()),
                 tm != null ? tm.getId() : null,
                 tm != null ? tm.getTeamCode() : null,
                 tm != null ? tm.getTeamName() : null,
-                tm != null ? tm.getAccessToken() : null,
+                null, // Team access belongs only in the original registration receipt.
                 memberViews,
                 rounds,
                 r.getStatus(),

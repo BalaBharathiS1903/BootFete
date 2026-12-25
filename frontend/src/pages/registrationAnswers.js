@@ -1,13 +1,17 @@
+function seconds(time) {
+  const [hours, minutes, seconds = 0] = time.split(':').map(Number);
+  return hours * 3600 + minutes * 60 + seconds;
+}
+
 export function selectionError(selected, next, existing = []) {
-  if (existing.some(event => event.id===next.id)) return 'Already registered';
+  if (next.id != null && [...existing, ...selected].some(event => event.id === next.id)) {
+    return 'Already registered for this event';
+  }
   if (existing.length + selected.length >= 2) return 'Maximum 2 events allowed';
   for (const event of [...existing,...selected]) {
     const clash = event.rounds?.find(a => next.rounds?.some(b =>
-      a.roundDate === b.roundDate && a.startTime < b.endTime && b.startTime < a.endTime));
-    if (clash) return 'Clashes with ' + (event.title || 'another event') + ' at ' + clash.startTime.slice(0,5);
-  }
-  if (selected.some(event => event.eventType !== next.eventType)) {
-    return 'Register solo and team events separately. Submit this selection first.';
+      a.roundDate === b.roundDate && seconds(a.startTime) < seconds(b.endTime) && seconds(b.startTime) < seconds(a.endTime)));
+    if (clash) return `Time clash with ${event.title || 'another event'} (${clash.startTime.slice(0,5)}-${clash.endTime.slice(0,5)})`;
   }
   return '';
 }

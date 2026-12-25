@@ -85,31 +85,51 @@ public class AuthService {
 
     private String issue(User user, String event, AuthenticatedUser admin) {
         LocalDateTime now = LocalDateTime.now();
-        if (!user.canRequest(now)) return "Wait 60 seconds";
+        if (!user.canRequest(now)) return user.locked(now) ? "Locked for 15 minutes" : "Wait 30 seconds";
+        if (event == null && user.getRole().getName() == RoleName.EVENT_HEAD) {
+            event = events.findByEventHeadId(user.getId()).map(com.bhc.bootfeet.entity.Event::getTitle).orElse(null);
+        }
+        if (event == null && user.getRole().getName() == RoleName.STUDENT) {
+            event = students.findByUserId(user.getId()).map(student ->
+                    links.findActiveByStudentIdWithEventRounds(student.getId(),
+                            java.util.List.of(com.bhc.bootfeet.entity.RegistrationStatus.PENDING,
+                                    com.bhc.bootfeet.entity.RegistrationStatus.CONFIRMED))
+                            .stream().map(link -> link.getEvent().getTitle()).distinct()
+                            .collect(java.util.stream.Collectors.joining(", "))).orElse("");
+            if (event.isBlank()) event = null;
+        }
+        final String eventNames = event;
         String code = String.format(java.util.Locale.ROOT, "%06d", RANDOM.nextInt(1_000_000));
-        int minutes = admin == null ? 5 : 10;
+        int minutes = 5;
         String hash = passwordEncoder.encode(code);
         user.issue(hash, now, minutes);
         Long id = user.getId();
         String name = user.getFullName(), email = user.getEmail(), username = user.getUsername().startsWith("pending-") ? email : user.getUsername();
         auditService.log(admin == null ? null : admin.userId(), admin == null ? "PUBLIC" : "ADMIN",
                 "OTP_REQUESTED","USER", id.toString(), event == null ? "Sign in" : event);
-        mail.runAfterCommit(() -> mail.sendCode(id, hash, email, name, username, event, code, minutes));
+        var expires = now.plusMinutes(minutes).atZone(java.time.ZoneId.systemDefault()).toInstant();
+        mail.runAfterCommit(() -> mail.sendCode(id, hash, email, name, username, eventNames, code, minutes, expires));
         return "Sending";
     }
 
     @Transactional(noRollbackFor=ResponseStatusException.class)
     public LoginResponse login(LoginRequest request, RoleName requiredRole) {
-        var invalid = new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid or expired code");
+        var invalid = new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid code. Please try again.");
         User user = account(request.username()).orElseThrow(() -> invalid);
+        var locked = new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many attempts. Try again in 15 minutes.");
+        if (user.locked(LocalDateTime.now())) throw locked;
+        if (user.expired(LocalDateTime.now())) {
+            throw new ResponseStatusException(HttpStatus.GONE, "This code has expired. Request a new code.");
+        }
         String hash = user.validHash();
         if (hash == null) throw invalid;
         RoleName actualRole = user.getRole().getName();
         if (!passwordEncoder.matches(request.otp(), hash) || (requiredRole != null && actualRole != requiredRole)) {
             user.failedAttempt();
+            if (user.locked(LocalDateTime.now())) throw locked;
             throw invalid;
         }
-        user.clearCode();
+        user.consumeCode();
         String token = jwtUtil.generateToken(user.getId(), user.getUsername(), actualRole.name(), user.getTokenVersion());
         auditService.log(user.getId(), actualRole.name(), "LOGIN", "USER", String.valueOf(user.getId()), "User signed in");
         return new LoginResponse(token, user.getUsername(), actualRole.name(), user.getId());

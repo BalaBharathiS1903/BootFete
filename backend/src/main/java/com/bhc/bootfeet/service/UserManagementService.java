@@ -159,7 +159,7 @@ public class UserManagementService {
             assignUserToEvent(admin, user, req.assignedEventId());
         }
 
-        auditService.log(admin != null ? admin.userId() : null, "ADMIN", "USER_UPDATED",
+        auditService.log(admin.userId(), "ADMIN", "USER_UPDATED",
                 "USER", String.valueOf(userId), "Updated user " + user.getUsername());
         return toUserView(user);
     }
@@ -177,7 +177,7 @@ public class UserManagementService {
         }
         user = userRepository.save(user);
 
-        auditService.log(admin != null ? admin.userId() : null, "ADMIN", "USER_TOGGLED",
+        auditService.log(admin.userId(), "ADMIN", "USER_TOGGLED",
                 "USER", String.valueOf(userId), "active=" + next);
         return toUserView(user);
     }
@@ -207,7 +207,7 @@ public class UserManagementService {
 
         event.recordEdit(admin.userId());
         eventRepository.save(event);
-        auditService.log(admin != null ? admin.userId() : null, "ADMIN", "EVENT_ROLES_ASSIGNED",
+        auditService.log(admin.userId(), "ADMIN", "EVENT_ROLES_ASSIGNED",
                 "EVENT", String.valueOf(eventId),
                 "Assigned lead=" + req.eventHeadUserId());
     }

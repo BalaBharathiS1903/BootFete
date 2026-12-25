@@ -81,7 +81,7 @@ public class EventDto {
             Boolean isOpen,
             Long eventHeadUserId,
             @jakarta.validation.constraints.Size(max=200) String staffCoordinatorName,
-            @Min(0) Integer price,
+            @Min(150) @jakarta.validation.constraints.Max(150) Integer price,
             @Valid EventInformation information,
             Boolean published,
             @Valid List<@NotNull RoundRequest> rounds
@@ -90,6 +90,7 @@ public class EventDto {
     public record EventView(
             Long id,
             String title,
+            String nickname,
             String description,
             String categoryColor,
             String mapLink,
@@ -106,7 +107,7 @@ public class EventDto {
     ) {
         public EventView forPublic() {
             EventInformation info = information == null ? null : information.forPublic();
-            return new EventView(id,title,description,categoryColor,mapLink,eventType,minTeamSize,maxTeamSize,isOpen,
+            return new EventView(id,title,nickname,description,categoryColor,mapLink,eventType,minTeamSize,maxTeamSize,isOpen,
                     publicContact(eventHead),
                     staffCoordinatorName, price, headConfirmed,
                     rounds,activeRegistrationCount,info,published,null,null,completedAt);
@@ -124,6 +125,7 @@ public class EventDto {
             return new EventView(
                     e.getId(),
                     e.getTitle(),
+                    e.getNickname(),
                     e.getDescription(),
                     e.getCategoryColor(),
                     e.getMapLink(),

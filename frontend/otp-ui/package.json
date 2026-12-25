@@ -1,0 +1,18 @@
+{
+  "name": "bootfete-otp",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@heroui/react": "3.2.9",
+    "@heroui/styles": "3.2.9",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "tailwindcss": "^4.1.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "scripts": {
+    "build": "esbuild Login.jsx --bundle --format=esm --jsx=automatic --minify --define:process.env.NODE_ENV=\\\"production\\\" --outfile=dist/login.js && node -e \"require('node:fs').copyFileSync('login.d.ts', 'dist/login.d.ts')\""
+  }
+}

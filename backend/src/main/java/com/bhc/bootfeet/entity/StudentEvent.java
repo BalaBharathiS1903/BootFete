@@ -11,6 +11,10 @@ import java.time.LocalDateTime;
     }
 )
 public class StudentEvent {
+    @Column(name = "event_details", length = 500)
+    private String eventDetails;
+    public String getEventDetails() { return eventDetails; }
+    public void setEventDetails(String value) { eventDetails = value; }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

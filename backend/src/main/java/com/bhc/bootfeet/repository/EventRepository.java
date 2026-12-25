@@ -31,7 +31,9 @@ public interface EventRepository extends JpaRepository<Event, Long> {
     @Query("select e from Event e where e.id = (select r.event.id from Registration r where r.id = :id)")
     Optional<Event> lockForRegistration(@Param("id") Long id);
 
-    Optional<Event> findByTitleIgnoreCase(String title);
+    @Query("select e from Event e where lower(e.title) = lower(:title) or " +
+           "(e.nickname is not null and lower(concat(e.title, ' - ', e.nickname)) = lower(:title))")
+    Optional<Event> findByTitleIgnoreCase(@Param("title") String title);
 
     Optional<Event> findByEventHeadId(Long eventHeadUserId);
 

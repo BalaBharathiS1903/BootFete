@@ -35,6 +35,8 @@ public class AdminRegistrationController {
             @NotBlank(message = "Message body is required") String message
     ) {}
 
+    private final TeamRepository teams;
+    private final StudentRepository students;
     private final RegistrationRepository registrationRepository;
     private final StudentEventRepository studentEventRepository;
     private final EventRepository eventRepository;
@@ -53,6 +55,7 @@ public class AdminRegistrationController {
     private final AuditService auditService;
 
     public AdminRegistrationController(
+            TeamRepository teams, StudentRepository students,
             RegistrationRepository registrationRepository,
             StudentEventRepository studentEventRepository,
             EventRepository eventRepository,
@@ -69,6 +72,8 @@ public class AdminRegistrationController {
             EmailService emailService,
             ExcelExportService excelExportService,
             AuditService auditService) {
+        this.teams = teams;
+        this.students = students;
         this.registrationRepository = registrationRepository;
         this.studentEventRepository = studentEventRepository;
         this.eventRepository = eventRepository;
@@ -114,6 +119,15 @@ public class AdminRegistrationController {
                 registrationRepository.countByStatus(RegistrationStatus.CANCELLED),
                 conflictRepository.countByStatus(ConflictStatus.OPEN),
                 eventScheduleService.computeVenueConflictWarnings().size(),
+                teams.countByArchivedFalse(),
+                students.countByArchivedFalse(),
+                studentEventRepository.countByCheckedInTrueAndStatus(RegistrationStatus.CONFIRMED),
+                registrationRepository.findTop5ByOrderByCreatedAtDescIdDesc().stream().map(r -> {
+                    Team team = r.getTeam();
+                    Student leader = team == null ? r.getStudent() : team.getLeader();
+                    return new AdminDashboardDto.RecentRegistration(r.getId(), team == null ? null : team.getTeamCode(),
+                            leader.getName(), leader.getCollege(), leader.getDepartment(), r.getCreatedAt());
+                }).toList(),
                 eventCounts
         );
     }
@@ -130,6 +144,26 @@ public class AdminRegistrationController {
                 "activeTests", examTestRepository.countByActiveTrue(),
                 "totalResults", resultRepository.count()
         );
+    }
+
+    public record TeamEvent(String title, RegistrationStatus status) {}
+    public record TeamRow(Long id, String teamCode, String teamName, String leader, String college,
+                          String department, List<String> members, List<TeamEvent> events) {}
+
+    // List complete rosters without paging through registrations or returning contact details.
+    @GetMapping(value = "/registrations", params = "view=teams")
+    @Transactional(readOnly = true)
+    public List<TeamRow> teamDirectory() {
+        Map<Long,List<TeamEvent>> events = new java.util.HashMap<>();
+        for (Registration r : registrationRepository.findByTeamArchivedFalseOrderByCreatedAtDescIdDesc()) {
+            events.computeIfAbsent(r.getTeam().getId(), key -> new java.util.ArrayList<>())
+                    .add(new TeamEvent(r.getEvent().getTitle(), r.getStatus()));
+        }
+        return teams.findByArchivedFalseOrderByCreatedAtDescIdDesc().stream().map(t ->
+                new TeamRow(t.getId(), t.getTeamCode(), t.getTeamName(), t.getLeader().getName(),
+                        t.getLeader().getCollege(), t.getLeader().getDepartment(),
+                        t.getMembers().stream().map(m -> m.getStudent().getName()).sorted().toList(),
+                        events.getOrDefault(t.getId(), List.of()))).toList();
     }
 
     @GetMapping("/registrations")

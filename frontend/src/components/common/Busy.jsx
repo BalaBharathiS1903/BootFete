@@ -1,3 +1,4 @@
+import { EVENT_NAME } from '../../data/brand.js';
 import { createPortal } from 'react-dom';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import client from '../../api/client';
@@ -35,6 +36,7 @@ function finish(timer) {
 client.interceptors.request.use(config => {
   // Reads and forms with their own pending controls can stay interactive.
   const background = config.method === 'get' || config.url === '/api/public/registrations/history'
+    || config.url === '/api/auth/send-otp' || config.url === '/api/auth/verify-otp'
     || config.url === '/api/auth/otp' || config.url === '/api/auth/login' || config.url === '/api/admin/auth/login';
   timers.set(config, begin(background ? 'Loading' : 'Working…'));
   return config;
@@ -48,7 +50,7 @@ client.interceptors.response.use(res => {
   return Promise.reject(err);
 });
 
-export function LoadingState({ message = 'Loading BOOTFETE…' }) {
+export function LoadingState({ message = `Loading ${EVENT_NAME}…` }) {
   return (
     <div role="status" className="w-full space-y-4 rounded-card border border-slate-200 bg-surface p-5">
       <div className="flex items-center gap-3 text-sm font-semibold text-ink-secondary">

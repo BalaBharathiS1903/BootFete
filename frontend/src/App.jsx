@@ -24,6 +24,9 @@ const EventLeadMessagesPage = lazy(() => import('./pages/eventlead/EventLeadMess
 const EventLeadQuestionsPage = lazy(() => import('./pages/eventlead/EventLeadQuestionsPage'));
 
 
+const Teams = lazy(() => import('./pages/admin/Teams'));
+const Attendance = lazy(() => import('./pages/admin/Attendance'));
+const Announcements = lazy(() => import('./pages/admin/Announcements'));
 const AdminDashboardPage = lazy(() => import('./pages/admin/AdminDashboardPage'));
 const EventOperationsPage = lazy(() => import('./pages/admin/EventOperationsPage'));
 const AdminEventsPage = lazy(() => import('./pages/admin/AdminEventsPage'));
@@ -120,6 +123,13 @@ export default function App() {
 
             <Route path="/event-lead/results" element={<ProtectedRoute requiredRole="EVENT_HEAD"><HeadResults /></ProtectedRoute>} />
             {/* Admin Portal */}
+            <Route path="/admin/teams" element={<ProtectedRoute requiredRole="ADMIN"><Teams /></ProtectedRoute>} />
+            <Route path="/admin/attendance" element={<ProtectedRoute requiredRole="ADMIN"><Attendance /></ProtectedRoute>} />
+            <Route path="/admin/announcements" element={<ProtectedRoute requiredRole="ADMIN"><Announcements /></ProtectedRoute>} />
+            <Route path="/admin/schedule" element={<ProtectedRoute requiredRole="ADMIN"><AdminEventsPage schedule /></ProtectedRoute>} />
+            <Route path="/admin/messages" element={<ProtectedRoute requiredRole="ADMIN"><AdminAuditLogsPage messages /></ProtectedRoute>} />
+            <Route path="/admin/leaderboard" element={<ProtectedRoute requiredRole="ADMIN"><EventOperationsPage leaderboard /></ProtectedRoute>} />
+            <Route path="/admin/reports" element={<ProtectedRoute requiredRole="ADMIN"><AdminParticipantsPage reports /></ProtectedRoute>} />
             <Route path="/admin/retests" element={<ProtectedRoute requiredRole="ADMIN"><Retests /></ProtectedRoute>} />
             <Route path="/admin/head-access" element={<ProtectedRoute requiredRole="ADMIN"><HeadAccess /></ProtectedRoute>} />
             <Route path="/admin/students" element={<ProtectedRoute requiredRole="ADMIN"><Directory kind="students"/></ProtectedRoute>} />

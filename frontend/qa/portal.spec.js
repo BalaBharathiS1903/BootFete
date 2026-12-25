@@ -4,16 +4,22 @@ const api = 'http://127.0.0.1:18027/api';
 const uid = randomUUID().replaceAll('-','').slice(0,10);
 
 // This suite uses an isolated server and a loopback Mailpit inbox.
-const mailbox='http://127.0.0.1:8025/api/v1';
+const mailbox=process.env.MAILPIT_URL || 'http://127.0.0.1:8025/api/v1';
 let adminState;
-async function codeFor(request,email,username=email) {
+async function codeFor(request,email,page) {
   const latest=async()=>{
     const {messages}=await (await request.get(mailbox+'/messages?limit=50')).json();
-    return messages.find(m=>m.Subject.includes('Your sign-in code') &&
+    return messages.find(m=>m.Subject.includes('BOOTFETE 2027 login code') &&
       m.To.some(t=>t.Address.toLowerCase()===email.toLowerCase()))?.ID;
   };
   const previous=await latest();
-  expect((await request.post(api+'/auth/otp',{data:{username}})).ok()).toBeTruthy();
+  if (page) {
+    await page.locator('#login-username').fill(email);
+    await page.getByRole('button', { name: 'Send OTP', exact: true }).click();
+    await expect(page.locator('#login-otp')).toBeFocused();
+  } else {
+    expect((await request.post(api+'/auth/send-otp',{data:{email}})).ok()).toBeTruthy();
+  }
   let id;
   await expect.poll(async()=>Boolean((id=await latest()) && id!==previous)).toBe(true);
   const message=await (await request.get(mailbox+'/message/'+id)).json();
@@ -30,13 +36,11 @@ async function adminLogin(page,request) {
   } else {
     if (!process.env.ADMIN_EMAIL) throw Error('Specify the isolated admin inbox in ADMIN_EMAIL');
     await page.goto('/admin/login');
-    await page.locator('#login-username').fill('admin');
-    await page.locator('#login-otp').fill(await codeFor(request,process.env.ADMIN_EMAIL,'admin'));
-    await page.getByRole('button',{name:/Verify & sign in/}).click();
+    await page.locator('#login-otp').fill(await codeFor(request,process.env.ADMIN_EMAIL,page));
     await page.waitForURL('**/admin');
     adminState=(await page.context().storageState()).origins[0].localStorage;
   }
-  await expect(page.getByText('BOOTFETE Admin Overview')).toBeVisible();
+  await expect(page.locator('.admin-content h1')).toHaveText('BOOTFETE2K27 Admin Overview');
   return adminState.find(entry=>entry.name==='bootfete_token').value;
 }
 
@@ -46,29 +50,32 @@ test('public sources, responsive branding, and request state', async ({page,requ
   const events = await response.json();
   expect(events).toHaveLength(8);
   for (const event of events) {
-    expect(event.information.documentUrl).toMatch(/^https:\/\/docs.google.com\//);
+    expect(event.information.documentUrl).toBeUndefined();
+    expect(event.information.originalUrl).toBeUndefined();
     expect(event.information.review).toBeUndefined();
     expect(event.staffCoordinator).toBeFalsy();
-    if (!['Debugging','AI Event'].includes(event.title)) expect(event.information.rules.length).toBeGreaterThan(10);
+    if (!['Debugging - BUGQUEST','AI Event - GENIX'].includes(event.title)) expect(event.information.rules.length).toBeGreaterThan(10);
   }
   for (const event of events) {
     await page.goto('/events/'+event.id,{waitUntil:'domcontentloaded'});
-    await expect(page.getByRole('link',{name:/Open original document/})).toHaveAttribute('href',event.information.documentUrl);
-    if (event.staffCoordinatorName) await expect(page.getByText(event.staffCoordinatorName,{exact:true})).toBeVisible();
-    if (event.title==='AI Event') await expect(page.getByText('Rules have not been supplied yet.')).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Rules and regulations'})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Category'})).toBeVisible();
+    await expect(page.locator('a[href*="docs.google.com/document"]')).toHaveCount(0);
+    if (event.staffCoordinatorName) await expect(page.getByText(event.staffCoordinatorName,{exact:true}).first()).toBeVisible();
+    if (event.title==='AI Event - GENIX') await expect(page.getByText('Rules have not been supplied yet.')).toBeVisible();
   }
   for (const path of ['/login','/register','/admin/login']) {
     await page.goto(path,{waitUntil:'domcontentloaded'});
     await expect(page.locator('header img[src="/assets/mca.jpg"]')).toBeVisible();
   }
-  const quiz = events.find(e => e.title==='Quiz');
+  const quiz = events.find(e => e.title==='Quiz - QUBIX');
   await page.route('**/api/public/events/'+quiz.id, async route => {
     await new Promise(resolve => setTimeout(resolve,900));
     await route.continue();
   });
   await page.goto('/events/'+quiz.id,{waitUntil:'domcontentloaded'});
   await expect(page.locator('[role=status] img[src="/assets/crest.jpg"]').first()).toBeVisible();
-  await expect(page.getByText('Arthi K',{exact:true})).toBeVisible();
+  await expect(page.getByText(quiz.eventHead?.fullName || quiz.information.head,{exact:true}).first()).toBeVisible();
   await expect(page.getByText(/tie-breaker/)).toBeVisible();
   for (const width of [390,768,1440]) {
     await page.setViewportSize({width,height:880});
@@ -85,7 +92,7 @@ test('admin changes persist through Spring and MySQL', async ({page,request}) =>
   const modal = page.getByRole('dialog');
   const row = page.getByRole('row').filter({hasText:uid});
   const events = await (await request.get(api+'/public/events')).json();
-  const ev = events.find(e => e.title==='Debugging');
+  const ev = events.find(e => e.title==='Debugging - BUGQUEST');
   const registration = await request.post(api+'/public/registrations',{data:{name:'QA '+uid,registerNo:uid,
     email:uid+'@example.test',phone:'9000000000',college:'Test college',department:'MCA',year:'II',eventIds:[ev.id]}});
   expect(registration.status()).toBe(201);
@@ -105,13 +112,13 @@ test('admin changes persist through Spring and MySQL', async ({page,request}) =>
   expect(await file.failure()).toBeNull();
   await page.goto('/admin/events',{waitUntil:'domcontentloaded'});
   await page.getByRole('button',{name:'Edit Debugging'}).click();
-  await modal.locator('#ev-price').fill('175');
+  await expect(modal.locator('#ev-price')).toHaveAttribute('readonly','');
   await modal.getByLabel('Rules and regulations').fill(ev.information.rules+'\nQA rule '+uid);
   await modal.locator('#ev-coord').fill('QA adviser '+uid);
   await modal.getByRole('button',{name:/Save Event/}).click();
   await expect(modal).toHaveCount(0);
   await page.goto('/events/'+ev.id,{waitUntil:'domcontentloaded'});
-  await expect(page.getByText('₹175')).toBeVisible();
+  await expect(page.getByText('₹150 per participant · all events')).toBeVisible();
   for (const word of ['rule','adviser']) await expect(page.getByText('QA '+word+' '+uid,{exact:true})).toBeVisible();
 });
 test('account edits, three strikes, review and replacement attempt', async ({page,request,browser}) => {
@@ -140,12 +147,11 @@ test('account edits, three strikes, review and replacement attempt', async ({pag
   await row.getByRole('button',{name:'Delete',exact:true}).click();
   await row.getByRole('button',{name:'Activate',exact:true}).click();
   await expect(row.getByRole('button',{name:'Delete',exact:true})).toBeVisible();
-  const eventId = (await call('/public/events',undefined,'GET')).find(e => e.title==='Debugging').id;
+  const eventId = (await call('/public/events',undefined,'GET')).find(e => e.title==='Debugging - BUGQUEST').id;
   const email = 'review'+uid+'@example.test';
   const result = await call('/public/registrations',{eventIds:[eventId],name:'Review '+uid,registerNo:'R'+uid,
     email,phone:'9000000001',year:'I MCA',college:'Test college',department:'MCA'});
   await call('/admin/registrations/'+result.registrations[0].id+'/override',{targetStatus:'CONFIRMED',reason:'Verify exam workflow'},'PATCH');
-  const user = (await call('/admin/users',undefined,'GET')).find(u => u.email===email);
   const bank = await call('/admin/question-banks',{eventId,title:'Review '+uid});
   await call('/admin/question-banks/'+bank.id+'/questions',{questionText:'Select a letter',questionType:'MCQ',
     optionA:'A',optionB:'B',optionC:'C',optionD:'D',correctOption:'A',marks:2});
@@ -159,9 +165,7 @@ test('account edits, three strikes, review and replacement attempt', async ({pag
   const next = await session('Second '+uid);
   const student = await browser.newPage({baseURL:'http://127.0.0.1:5187'});
   await student.goto('/login',{waitUntil:'domcontentloaded'});
-  await student.locator('#login-username').fill(user.username);
-  await student.locator('#login-otp').fill(await codeFor(request,email));
-  await student.locator('form button[type=submit]').click();
+  await student.locator('#login-otp').fill(await codeFor(request,email,student));
   const card = (p,title) => p.locator('div.shadow-soft.relative').filter({has:p.getByText(title,{exact:true})}).last();
   await card(student,first.title).getByText('Start / Resume Test').click();
   await expect(student.getByRole('heading',{name:first.title,level:1})).toBeVisible();
@@ -203,4 +207,16 @@ test('account edits, three strikes, review and replacement attempt', async ({pag
   expect(old.reviewStatus).toBe('REASSIGNED');
   expect(old.decisions[0].replacement).not.toBe('—');
   await student.close();
+});
+
+test('event head signs in on mobile with the six-digit email code', async ({ page, request }) => {
+  test.skip(!process.env.HEAD_EMAIL, 'Needs an isolated event head account');
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/login');
+  const code = await codeFor(request, process.env.HEAD_EMAIL, page);
+  await expect(page.locator('[data-slot=input-otp-slot]')).toHaveCount(6);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await page.locator('#login-otp').fill(code);
+  await page.waitForURL('**/event-lead');
+  await expect(page.getByText(/ - [A-Z]+/).first()).toBeVisible();
 });

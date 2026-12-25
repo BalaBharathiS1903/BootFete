@@ -35,10 +35,20 @@ public class PublicRegistrationController {
                 result.teamCode(), result.teamAccessToken(), result.teamPagePath());
     }
 
+    @PostMapping("/registrations/department")
+    @ResponseStatus(HttpStatus.CREATED)
+    public List<RegistrationDto.PublicBatchResponse> department(
+            @Valid @RequestBody RegistrationDto.DepartmentRequest request) {
+        return registrationService.registerDepartment(request).stream()
+                .map(result -> new RegistrationDto.PublicBatchResponse(
+                        result.registrations().stream().map(RegistrationDto.PublicRegistration::from).toList(),
+                        result.teamCode(), result.teamAccessToken(), result.teamPagePath()))
+                .toList();
+    }
+
     @PostMapping("/registrations/history")
     public List<RegistrationDto.PublicRegistration> lookupHistory(@Valid @RequestBody LookupRequest request) {
-        return registrationService.lookupByEmailAndRegisterNo(request.email(), request.registerNo()).stream()
-                .map(RegistrationDto.PublicRegistration::from).toList();
+        return registrationService.lookupByEmailAndRegisterNo(request.email(), request.registerNo());
     }
 
     @GetMapping("/teams/{accessToken}")

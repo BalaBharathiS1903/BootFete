@@ -37,6 +37,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 class RoleAccessAndWorkflowTest {
 
+    @Autowired private com.bhc.bootfeet.repository.AttemptRepository attempts;
+
     @Autowired private AuditLogRepository importAudit;
 
     @Test
@@ -77,7 +79,7 @@ class RoleAccessAndWorkflowTest {
     void publicCachesRoundTripTypedLists() {
         assertCached(com.bhc.bootfeet.config.CacheConfig.CACHE_PUBLIC_EVENTS, scheduleService.listPublicOpenEvents());
         assertCached(com.bhc.bootfeet.config.CacheConfig.CACHE_PUBLIC_SCHEDULE, scheduleService.getPublicSchedule());
-        assertCached("venues", scheduleService.listVenues());
+        assertCached(com.bhc.bootfeet.config.CacheConfig.CACHE_VENUES, scheduleService.listVenues());
     }
 
     private void assertCached(String name, java.util.List<?> expected) {
@@ -125,7 +127,7 @@ class RoleAccessAndWorkflowTest {
         clearInvocations(javaMailSender);
         mockMvc.perform(post("/api/auth/otp").contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsBytes(Map.of("username",username)))).andExpect(status().isOk());
-        var match = java.util.regex.Pattern.compile("Your OTP: ([0-9]{6})").matcher(extractHtmlBody(received("Your sign-in code")));
+        var match = java.util.regex.Pattern.compile("Your OTP: ([0-9]{6})").matcher(extractHtmlBody(received("BOOTFETE 2027 login code")));
         assertTrue(match.find());
         clearInvocations(javaMailSender);
         return match.group(1);
@@ -152,12 +154,12 @@ class RoleAccessAndWorkflowTest {
         var capture=ArgumentCaptor.forClass(MimeMessage.class);
         verify(javaMailSender,timeout(5000).times(2)).send(capture.capture());
         var body=extractHtmlBody(capture.getValue());
-        assertTrue(body.contains("Quiz") && body.contains("lead_quiz") && body.contains("10 minutes")
-                && body.contains("/login") && body.contains("No password"));
+        assertTrue(body.contains("Quiz - QUBIX") && body.contains("lead_quiz") && body.contains("5 minutes")
+                && body.contains("Expires at") && body.contains("/login") && body.contains("No password"));
         var match=java.util.regex.Pattern.compile("Your OTP: ([0-9]{6})").matcher(body);
         assertTrue(match.find());
         mockMvc.perform(post(url).header("Authorization",admin)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.delivery").value("Wait 60 seconds"));
+                .andExpect(jsonPath("$.delivery").value("Wait 30 seconds"));
         mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsBytes(Map.of("username","lead_quiz","otp",match.group(1)))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("EVENT_HEAD"));
@@ -179,6 +181,27 @@ class RoleAccessAndWorkflowTest {
     }
 
     @Test
+    void rateLimitSharedAcrossAddressesAndLoginAliases() throws Exception {
+        for (int i = 0; i < 31; i++) {
+            int index = i;
+            mockMvc.perform(post(i % 2 == 0 ? "/api/auth/send-otp" : "/auth/send-otp")
+                    .header("X-Real-IP", "198.51.100." + index)
+                    .with(r -> { r.setRemoteAddr("192.0.2.10"); return r; })
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsBytes(Map.of("email", "unknown"+index+"@example.org"))))
+                    .andExpect(status().is(i < 30 ? 200 : 429));
+        }
+        // Other tests can still be completing async deliveries on the shared mail mock.
+        var sent = org.mockito.ArgumentCaptor.forClass(MimeMessage.class);
+        verify(javaMailSender, org.mockito.Mockito.atLeast(0)).send(sent.capture());
+        for (MimeMessage message : sent.getAllValues()) {
+            for (var address : message.getAllRecipients()) {
+                assertFalse(address.toString().matches("unknown[0-9]+@example[.]org"));
+            }
+        }
+    }
+
+    @Test
     void otpThrottleExpiryAttemptsAndReplay() throws Exception {
         String code = requestOtp("admin");
         String wrong = code.equals("000000") ? "111111" : "000000";
@@ -188,11 +211,17 @@ class RoleAccessAndWorkflowTest {
                     .andExpect(status().isOk()).andExpect(jsonPath("$.message",containsString("If your account")));
         }
         verify(javaMailSender,never()).send(any(MimeMessage.class));
-        for (int i=0;i<5;i++) verifyCode(wrong,401);
-        verifyCode(code,401);
+        for (int i=0;i<4;i++) verifyCode(wrong,401);
+        verifyCode(wrong,429);
+        verifyCode(code,429);
+        jdbc.update("update users set otp_requested=null where username='admin'");
+        mockMvc.perform(post("/api/auth/send-otp").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"admin@bhc.edu.in\"}")).andExpect(status().isOk());
+        verify(javaMailSender,never()).send(any(MimeMessage.class));
+        jdbc.update("update users set otp_locked_until=? where username='admin'",java.time.LocalDateTime.now().minusSeconds(1));
         code=requestOtp("admin");
         jdbc.update("update users set otp_expires=? where username='admin'",java.time.LocalDateTime.now().minusMinutes(1));
-        verifyCode(code,401);
+        verifyCode(code,410);
         code=requestOtp("admin");
         verifyCode(code,200);
         verifyCode(code,401);
@@ -283,6 +312,27 @@ class RoleAccessAndWorkflowTest {
         JsonNode regJson = objectMapper.readTree(regRes.getResponse().getContentAsString());
         long quizRegId = regJson.get("registrations").get(0).get("id").asLong();
         String teamAccessToken = regJson.get("teamAccessToken").asText();
+        mockMvc.perform(post("/api/public/registrations/history").contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("registerNo", memberRoll,
+                        "email", memberRoll.toLowerCase() + "@bhc.edu.in"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].studentName").value("Divya"))
+                .andExpect(jsonPath("$[0].registerNo").value(memberRoll))
+                .andExpect(jsonPath("$[0].teamAccessToken").doesNotExist());
+        mockMvc.perform(get("/api/admin/registrations").param("view","teams")
+                .header("Authorization","Bearer " + leadQuizToken)).andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/admin/registrations").param("view","teams")
+                .header("Authorization","Bearer " + adminToken)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].teamName", org.hamcrest.Matchers.hasItem("Logic Hawks")))
+                .andExpect(jsonPath("$[*].teamAccessToken").doesNotExist());
+        mockMvc.perform(get("/api/admin/registrations").param("query",memberRoll)
+                .header("Authorization","Bearer " + adminToken)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(quizRegId))
+                .andExpect(jsonPath("$[0].teamAccessToken").doesNotExist());
+        mockMvc.perform(get("/api/admin/dashboard").header("Authorization","Bearer " + adminToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalTeams").isNumber())
+                .andExpect(jsonPath("$.totalParticipants").isNumber())
+                .andExpect(jsonPath("$.attendanceCompleted").isNumber())
+                .andExpect(jsonPath("$.recentRegistrations[0].leaderName").value("Surya Nair"));
 
         mockMvc.perform(get("/api/admin/registrations/export").header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk()).andExpect(header().exists("Content-Disposition"));
@@ -304,6 +354,16 @@ class RoleAccessAndWorkflowTest {
                 "college","College","department","MCA","year","II","phone","9000000000")));
         String receipt=mockMvc.perform(post("/api/public/registrations").contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(otherTeam))).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        // Two persisted entries must occupy separate, stable pages even with equal timestamps.
+        var pageIds = new java.util.HashSet<Long>();
+        for (int index = 0; index < 2; index++) {
+            String json = mockMvc.perform(get("/api/admin/registrations").param("size", "1")
+                    .param("page", String.valueOf(index)).header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            JsonNode rows = objectMapper.readTree(json);
+            assertEquals(1, rows.size());
+            assertTrue(pageIds.add(rows.get(0).get("id").asLong()));
+        }
         String teamPath="/api/public/teams/"+objectMapper.readTree(receipt).get("teamAccessToken").asText();
         String page=mockMvc.perform(get(teamPath)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         String archivePath="/api/auth/records/teams/"+objectMapper.readTree(page).get("teamId").asLong();
@@ -385,10 +445,10 @@ class RoleAccessAndWorkflowTest {
 
         // Capture dispatched confirmation email and verify event/round/venue and sign-in instructions
         String mailHtml = extractHtmlBody(received("Confirmed · Debugging"));
-        assertTrue(mailHtml.contains("Debugging"));
-        assertTrue(mailHtml.contains("PRELIMS"));
-        assertTrue(mailHtml.contains("FINALS"));
-        assertTrue(mailHtml.contains("CS Lab 4"));
+        assertTrue(mailHtml.contains("Debugging - BUGQUEST"));
+        assertTrue(mailHtml.contains("Prelims &amp; Mains"));
+        assertTrue(mailHtml.contains("10:30–11:45"));
+        assertTrue(mailHtml.contains("Lab"));
         assertTrue(mailHtml.contains(studentUsername));
         assertTrue(mailHtml.contains("#EDF2F8"));
         assertTrue(mailHtml.contains("#363D4E"));
@@ -412,6 +472,12 @@ class RoleAccessAndWorkflowTest {
                 .andExpect(jsonPath("$.checkedIn", is(true)));
 
         mockMvc.perform(patch("/api/event-lead/registrations/" + debugRegId + "/check-in")
+                        .header("Authorization", "Bearer " + leadDebugToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"checkedIn\":true}"))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(patch("/api/event-lead/registrations/" + debugRegId + "/check-in")
                         .header("Authorization", "Bearer " + leadQuizToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"checkedIn\":true}"))
@@ -420,7 +486,7 @@ class RoleAccessAndWorkflowTest {
         // Public Event Detail Endpoint
         mockMvc.perform(get("/api/public/events/" + debugging.getId()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.title", is("Debugging")))
+                .andExpect(jsonPath("$.title", is("Debugging - BUGQUEST")))
                 .andExpect(jsonPath("$.price").value(150))
                 .andExpect(jsonPath("$.staffCoordinatorName").value("K. Mohamed Amanullah"));
 
@@ -433,7 +499,7 @@ class RoleAccessAndWorkflowTest {
                                 "registrationId", debugRegId,
                                 "recipientScope", "STUDENT",
                                 "subject", "Lab Ready",
-                                "body", "CS Lab 4 systems booted.",
+                                "body", "Lab systems booted.",
                                 "sendEmail", false))))
                 .andExpect(status().isCreated());
 
@@ -447,7 +513,7 @@ class RoleAccessAndWorkflowTest {
                                 "sendEmail", false))))
                 .andExpect(status().isForbidden());
 
-        // Admin checks venue double-booking warnings (CS Lab 4 for Debugging & Web Design)
+        // Admin checks venue double-booking warnings (Lab shared by simultaneous events)
         mockMvc.perform(get("/api/admin/events/venue-warnings")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
@@ -712,11 +778,26 @@ class RoleAccessAndWorkflowTest {
         mockMvc.perform(put(path + "/answer").header("Authorization","Bearer " + studentToken)
                 .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of(
                         "questionId",written,"answerText","A written answer")))).andExpect(status().isOk());
-        var submitted = mockMvc.perform(post(path + "/submit").header("Authorization","Bearer " + studentToken))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.pendingReview").value(true))
-                .andExpect(jsonPath("$.score").doesNotExist()).andExpect(jsonPath("$.passed").doesNotExist())
-                .andExpect(jsonPath("$.pendingAnswers",empty())).andReturn();
-        long resultId = objectMapper.readTree(submitted.getResponse().getContentAsString()).get("id").asLong();
+        String submitAuth = "Bearer " + studentToken;
+        var barrier = new java.util.concurrent.CyclicBarrier(2);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        long resultId;
+        try {
+            java.util.concurrent.Callable<Long> submit = () -> {
+                barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                var response = mockMvc.perform(post(path + "/submit").header("Authorization", submitAuth))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.pendingReview").value(true))
+                        .andExpect(jsonPath("$.score").doesNotExist()).andExpect(jsonPath("$.passed").doesNotExist())
+                        .andExpect(jsonPath("$.pendingAnswers",empty())).andReturn();
+                return objectMapper.readTree(response.getResponse().getContentAsString()).get("id").asLong();
+            };
+            var first = pool.submit(submit);
+            var retry = pool.submit(submit);
+            resultId = first.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(resultId, retry.get(30, java.util.concurrent.TimeUnit.SECONDS).longValue());
+        } finally {
+            pool.shutdownNow();
+        }
         mockMvc.perform(post("/api/admin/tests/" + practiceId + "/end").header("Authorization", adminAuth))
                 .andExpect(status().isOk());
         mockMvc.perform(post("/api/admin/tests/" + practiceId + "/publish-results").header("Authorization", adminAuth))
@@ -780,9 +861,19 @@ class RoleAccessAndWorkflowTest {
         mockMvc.perform(post("/api/admin/tests/attempts/"+secondId+"/decision").header("Authorization",adminAuth)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"RESTORE\",\"explanation\":\"Proctor verified incident\"}"))
                 .andExpect(status().isNoContent());
-        mockMvc.perform(post("/api/student/tests/"+destination+"/start").header("Authorization","Bearer "+studentToken))
+        var restored = mockMvc.perform(post("/api/student/tests/"+destination+"/start").header("Authorization","Bearer "+studentToken))
                 .andExpect(status().is2xxSuccessful()).andExpect(jsonPath("$.violationCount").value(0))
-                .andExpect(jsonPath("$.attemptId").value(org.hamcrest.Matchers.not((int)secondId)));
+                .andExpect(jsonPath("$.attemptId").value(org.hamcrest.Matchers.not((int)secondId))).andReturn();
+        long restoredId = objectMapper.readTree(restored.getResponse().getContentAsString()).get("attemptId").asLong();
+        var expiredAttempt = attempts.findById(restoredId).orElseThrow();
+        expiredAttempt.setExpiresAt(java.time.LocalDateTime.now().minusSeconds(2));
+        attempts.saveAndFlush(expiredAttempt);
+        mockMvc.perform(post("/api/student/attempts/"+restoredId+"/violations").header("Authorization","Bearer "+studentToken)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"violationType\":\"TAB_SWITCH\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.violationCount").value(0))
+                .andExpect(jsonPath("$.status").value("AUTO_SUBMITTED"));
+        mockMvc.perform(post("/api/student/attempts/"+restoredId+"/submit").header("Authorization","Bearer "+studentToken))
+                .andExpect(status().isOk());
         mockMvc.perform(get("/api/admin/tests/"+testId+"/live-monitor").header("Authorization",adminAuth))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.attempts[0].decisions.length()").value(2))
                 .andExpect(jsonPath("$.attempts[0].reviewStatus").value("REASSIGNED"))
@@ -855,6 +946,9 @@ class RoleAccessAndWorkflowTest {
         var unpublished = new java.util.HashMap<String,Object>(request);
         unpublished.put("published",false);
         unpublished.put("price",275);
+        mockMvc.perform(put(url).header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsBytes(unpublished))).andExpect(status().isBadRequest());
+        unpublished.put("price",150);
         unpublished.put("staffCoordinatorName","Faculty adviser");
         unpublished.put("information", Map.of("rules","Reviewed rules","head","Reviewed head",
                 "review","Private note","documentUrl","https://docs.google.com/document/d/test/edit"));
@@ -866,9 +960,11 @@ class RoleAccessAndWorkflowTest {
         mockMvc.perform(put(url).header("Authorization",auth).contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsBytes(unpublished))).andExpect(status().isOk());
         mockMvc.perform(get("/api/public/events/"+id)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.price").value(275))
+                .andExpect(jsonPath("$.price").value(150))
                 .andExpect(jsonPath("$.staffCoordinatorName").value("Faculty adviser"))
                 .andExpect(jsonPath("$.information.rules").value("Reviewed rules"))
+                .andExpect(jsonPath("$.information.documentUrl").doesNotExist())
+                .andExpect(jsonPath("$.information.originalUrl").doesNotExist())
                 .andExpect(jsonPath("$.information.review").doesNotExist());
         mockMvc.perform(put(url + "/form").header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsBytes(Map.of("fields", java.util.List.of(Map.of("label","Topic","required",true))))))
@@ -957,6 +1053,51 @@ class RoleAccessAndWorkflowTest {
     }
 
     @Test
+    void onlyAssignedHeadCanPreviewAndImportQuestions() throws Exception {
+        String head = "Bearer " + loginAndGetToken("lead_debugging");
+        String other = "Bearer " + loginAndGetToken("lead_quiz");
+        String banks = "/api/event-lead/question-banks";
+        var event = eventRepository.findByTitleIgnoreCase("Debugging").orElseThrow();
+        var draft = mockMvc.perform(post(banks).header("Authorization", head)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsBytes(Map.of("eventId", event.getId(), "title", "CSV import"))))
+                .andExpect(status().isCreated()).andReturn();
+        String upload = banks + "/" + objectMapper.readTree(draft.getResponse().getContentAsString()).get("id").asLong() + "/import";
+        var csv = new MockMultipartFile("file", "questions.csv", "text/csv",
+                ("Question,A,B,C,D,Answer,Marks\nWhat is two plus two?,2,3,4,5,C,1\n")
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+             var bytes = new java.io.ByteArrayOutputStream()) {
+            var sheet = book.createSheet();
+            for (int index = 0; index <= 100; index++) {
+                var row = sheet.createRow(index);
+                String[] fields = index == 0 ? new String[]{"Question","A","B","C","D","Answer","Marks"}
+                        : new String[]{"Question " + index,"Red","Blue","Green","Black","A","1"};
+                for (int col = 0; col < fields.length; col++) row.createCell(col).setCellValue(fields[col]);
+            }
+            book.write(bytes);
+            var xlsx = new MockMultipartFile("file", "questions.xlsx",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes.toByteArray());
+            long start = System.nanoTime();
+            mockMvc.perform(multipart(upload).file(xlsx).header("Authorization", head).param("dryRun","true"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.validRows").value(100))
+                    .andExpect(jsonPath("$.importedRows").value(0));
+            System.out.printf("Workbook preview: %d bytes, 100 questions, %d ms%n",
+                    bytes.size(), (System.nanoTime() - start) / 1_000_000);
+        }
+        mockMvc.perform(multipart(upload).file(csv).header("Authorization", other))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(multipart(upload).file(csv).header("Authorization", head).param("dryRun","true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.validRows").value(1))
+                .andExpect(jsonPath("$.importedRows").value(0));
+        mockMvc.perform(multipart(upload).file(csv).header("Authorization", head))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.importedRows").value(1));
+        mockMvc.perform(multipart(upload).file(csv).header("Authorization", head))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.importedRows").value(0))
+                .andExpect(jsonPath("$.errors.length()").value(1));
+    }
+
+    @Test
     void reportedRoutesRequireTheCorrectRole() throws Exception {
         String auth = "Bearer " + loginAndGetToken("admin");
         String lead = "Bearer " + loginAndGetToken("lead_debugging");
@@ -974,6 +1115,7 @@ class RoleAccessAndWorkflowTest {
             mockMvc.perform(get(url).header("Authorization", auth)).andExpect(status().isOk())
                     .andExpect(jsonPath("$").isArray());
         }
+        mockMvc.perform(post("/api/admin/import/google-sheet")).andExpect(status().isUnauthorized());
         mockMvc.perform(post("/api/admin/import/google-sheet").header("Authorization", lead)).andExpect(status().isForbidden());
         mockMvc.perform(post("/api/admin/import/google-sheet").header("Authorization", auth))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error", containsString("GOOGLE_SHEET_ID")));
@@ -997,12 +1139,83 @@ class RoleAccessAndWorkflowTest {
 
     @Autowired private com.bhc.bootfeet.service.ImportService imports;
 
+    @Autowired
+    @org.springframework.beans.factory.annotation.Qualifier("requestMappingHandlerMapping")
+    private org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping routes;
+
+    @Test
+    void bundledSwaggerResourcesMatchTheConfiguredPath() throws Exception {
+        for (String asset : java.util.List.of("swagger-ui-bundle.js", "swagger-ui.css")) {
+            mockMvc.perform(get("/api/public/swagger-assets/" + asset)).andExpect(status().isOk());
+        }
+    }
+
+    @Test
+    void everyProtectedControllerMappingRejectsAnonymousRequests() throws Exception {
+        int checked = 0;
+        for (var mapping : routes.getHandlerMethods().keySet()) {
+            for (var path : mapping.getPatternValues()) {
+                if (!path.matches("/api/(admin|event-lead|student|messages|auth)(/.*)?")
+                        || path.matches("/api/(admin/)?auth/(login|send-otp|verify-otp|otp)")) continue;
+                for (var method : mapping.getMethodsCondition().getMethods()) {
+                    String url = path.replaceAll("\\{[^}]+}", "987654");
+                    var request = org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                            .request(org.springframework.http.HttpMethod.valueOf(method.name()), url);
+                    if (mapping.getParamsCondition().toString().contains("view=teams")) request.param("view", "teams");
+                    mockMvc.perform(request).andExpect(status().isUnauthorized());
+                    checked++;
+                }
+            }
+        }
+        assertTrue(checked > 100);
+        System.out.println("Protected controller mappings checked: " + checked);
+    }
+
+    @Test
+    void corsRejectsUnknownOriginsAndHistoryRequiresMatchingIdentifiers() throws Exception {
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options("/api/admin/users")
+                .header("Origin", "https://untrusted.invalid").header("Access-Control-Request-Method", "GET"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/public/registrations/history").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"missing@example.org\",\"registerNo\":\"ABSENT27\"}"))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.trace").doesNotExist());
+        mockMvc.perform(get("/api/public/teams/unknown-link")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void memberStorageOverflowRejectsTheFileBeforeItsFirstWrite() throws Exception {
+        String roster = "Name|R1|member@example.org|9876543210;".repeat(750);
+        String csv = "Name,Register Number,Email,Phone,Events,Members\n"
+                + "Lead,EARLY27,early27@example.org,9876543210,Debugging,\n"
+                + "Large,LARGE27,large27@example.org,9876543210,Quiz," + roster;
+        mockMvc.perform(multipart("/api/admin/import/csv")
+                .file(new MockMultipartFile("file", "import.csv", "text/csv", csv.getBytes()))
+                .header("Authorization","Bearer " + loginAndGetToken("admin")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error", containsString("text limit")));
+        assertTrue(studentRepository.findByRegisterNoIgnoreCase("EARLY27").isEmpty());
+    }
+
+    @Test
+    void malformedSheetCannotCommitEarlierRows() {
+        String rows = """
+                {"values":[["Name","Register Number","Email","Phone","Events"],
+                ["First","PREFLIGHT01","first@example.org","9876543210","Debugging"],
+                ["Large","%s","large@example.org","9876543210","Debugging"]]}
+                """.formatted("x".repeat(41));
+        var error = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                        imports, "processSheetValues", rows.getBytes(java.nio.charset.StandardCharsets.UTF_8), false));
+        assertEquals(400, error.getStatusCode().value());
+        assertTrue(studentRepository.findByRegisterNoIgnoreCase("PREFLIGHT01").isEmpty());
+    }
+
     @Test
     void sheetsValuesUseSharedValidation() {
         String rows = """
                 {"values":[["Full Name","Register Number","Email","Phone","Events"],
                 ["Sheet Test","SHEET01","sheet@example.org","9876543210","Debugging"],
                 ["Sheet Test","SHEET01","sheet@example.org","9876543210","Debugging"],
+                [null,null,null,null,null],
                 ["Invalid","SHEET02","invalid","9876543210","Debugging"],[]]}
                 """;
         Map<?,?> preview = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
@@ -1028,6 +1241,16 @@ class RoleAccessAndWorkflowTest {
         var form = new java.util.HashMap<String,Object>(Map.of("name","Test Form","registerNo","FORM01",
                 "department","MCA","year","I MCA","email","form01@example.org","phone","9876543210",
                 "eventTitles",java.util.List.of("Debugging")));
+        for (String field : java.util.List.of("name","email","registerNo","year","department","eventTitles","phone")) {
+            var missing = new java.util.HashMap<>(form);
+            missing.remove(field);
+            mockMvc.perform(post(url).header("X-FORM-SECRET",secret).contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(missing))).andExpect(status().isBadRequest());
+        }
+        var tooLong = new java.util.HashMap<>(form);
+        tooLong.put("registerNo", "A".repeat(41));
+        mockMvc.perform(post(url).header("X-FORM-SECRET",secret).contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(tooLong))).andExpect(status().isBadRequest());
         for (int expected : new int[]{200,409}) {
             mockMvc.perform(post(url).header("X-FORM-SECRET",secret).contentType(MediaType.APPLICATION_JSON)
                     .content(objectMapper.writeValueAsString(form))).andExpect(status().is(expected))
@@ -1053,6 +1276,13 @@ class RoleAccessAndWorkflowTest {
                     .andExpect(status().isOk()).andExpect(jsonPath("$.replayedCount").value(replay))
                     .andExpect(jsonPath("$.importedCount").value(1 - replay));
         }
+        form.put("eventTitles", java.util.List.of("AI Event"));
+        form.put("registerNo", "DIFFERENT01");
+        form.put("email", "different01@example.org");
+        mockMvc.perform(post(url).header("X-FORM-SECRET", secret).header("X-FORM-DELIVERY-ID","delivery01")
+                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(form)))
+                .andExpect(status().isConflict());
+        assertTrue(studentRepository.findByRegisterNoIgnoreCase("DIFFERENT01").isEmpty());
         form.put("email","invalid");
         mockMvc.perform(post(url).header("X-FORM-SECRET",secret).contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(form))).andExpect(status().isBadRequest());

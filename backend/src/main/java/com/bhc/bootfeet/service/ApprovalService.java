@@ -192,9 +192,17 @@ public class ApprovalService {
 
         User actor = userRepository.findById(principal.userId()).orElseThrow();
         List<StudentEvent> links = studentEventRepository.findByRegistrationId(reg.getId());
+        if (links.isEmpty() || links.stream().anyMatch(link -> link.getStatus() != RegistrationStatus.CONFIRMED)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Refresh the roster before checking in this registration");
+        }
+        if (links.stream().allMatch(link -> link.isCheckedIn() == checkedIn)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Attendance already recorded. Refresh the roster.");
+        }
+        LocalDateTime now = LocalDateTime.now();
         for (StudentEvent se : links) {
+            if (se.isCheckedIn() == checkedIn) continue;
             se.setCheckedIn(checkedIn);
-            se.setCheckedInAt(checkedIn ? LocalDateTime.now() : null);
+            se.setCheckedInAt(checkedIn ? now : null);
             se.setCheckedInBy(checkedIn ? actor : null);
             studentEventRepository.save(se);
         }

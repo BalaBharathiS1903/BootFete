@@ -4,7 +4,7 @@ import { ArrowLeft, Calendar, Clock, MapPin, Users } from 'lucide-react';
 import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
 import client, { formatApiError } from '../api/client';
-import { formatTime12, getEventVisual } from '../data/eventConfig';
+import { roundLabel, formatTime12, getEventVisual } from '../data/eventConfig';
 import { BoardCard, Button, ErrorState, LoadingState, SurfaceCard, TagChip, WellColumn } from '../components/ui';
 
 export default function EventDetailPage() {
@@ -72,7 +72,7 @@ export default function EventDetailPage() {
                   <h1 className="font-display font-extrabold text-3xl sm:text-4xl text-[#1E2432]">
                     {ev.title}
                   </h1>
-                  <p className="font-semibold text-lg">₹{ev.price ?? 150}</p>
+                  <p className="font-semibold text-lg">₹150 per participant · all events</p>
               <p className="text-sm text-[#525E72] leading-relaxed">{ev.description}</p>
 
                   <div className="flex flex-wrap gap-3 pt-2">
@@ -95,7 +95,7 @@ export default function EventDetailPage() {
                   <BoardCard key={r.id} accent={r.roundType === 'PRELIMS' ? 'info' : 'success'}>
                     <div className="text-xs space-y-1.5">
                       <div className="flex items-center justify-between">
-                        <span className="font-display font-bold text-sm text-[#1E2432]">{r.roundType}</span>
+                        <span className="font-display font-bold text-sm text-[#1E2432]">{roundLabel(r.roundType)}</span>
                         <TagChip>{r.roundDate}</TagChip>
                       </div>
                       <div className="flex items-center gap-2 font-semibold text-[#1E2432]">
@@ -121,10 +121,7 @@ export default function EventDetailPage() {
               </WellColumn>
             </div>
             <SurfaceCard className="p-6 sm:p-8 space-y-5">
-              <div className="flex flex-wrap justify-between gap-4 items-center">
-                <h2 className="text-xl font-display font-bold">Rules and regulations</h2>
-                {info.documentUrl && <a className="font-semibold text-sm underline underline-offset-4" target="_blank" rel="noreferrer" href={info.documentUrl}>Open original document ↗</a>}
-              </div>
+              <h2 className="text-xl font-display font-bold">Rules and regulations</h2>
               {Object.entries({category:'Category',eligibility:'Eligibility',instructions:'Participation instructions',rules:'Competition rules',
                 submission:'Submission requirements',evaluation:'Evaluation criteria'}).map(([key,label]) => info[key] &&
                 <section key={key} className="max-w-3xl space-y-2">

@@ -1,0 +1,161 @@
+{
+  "date": "2027-01-20",
+  "lunchStart": "13:00",
+  "lunchEnd": "14:00",
+  "events": [
+    {
+      "title": "Debugging",
+      "nickname": "BUGQUEST",
+      "desc": "Track down tricky syntax, logic, and runtime bugs under timed competition.",
+      "color": "purple",
+      "type": "INDIVIDUAL",
+      "minTeam": 1,
+      "maxTeam": 1,
+      "rounds": [
+        {
+          "type": "PRELIMS_MAINS",
+          "start": "10:30",
+          "end": "11:45",
+          "venueName": "Lab"
+        }
+      ]
+    },
+    {
+      "title": "Web Design",
+      "nickname": "WEBORA",
+      "desc": "Craft responsive, modern web interfaces from a live creative prompt.",
+      "color": "purple",
+      "type": "TEAM",
+      "minTeam": 2,
+      "maxTeam": 2,
+      "rounds": [
+        {
+          "type": "PRELIMS_MAINS",
+          "start": "11:45",
+          "end": "13:00",
+          "venueName": "Lab"
+        }
+      ]
+    },
+    {
+      "title": "Quiz",
+      "nickname": "QUBIX",
+      "desc": "Fast-paced tech and CS fundamentals quiz with prelims and auditorium stage mains.",
+      "color": "orange",
+      "type": "TEAM",
+      "minTeam": 2,
+      "maxTeam": 3,
+      "rounds": [
+        {
+          "type": "PRELIMS",
+          "start": "11:45",
+          "end": "13:00",
+          "venueName": "CCS AC Seminar Hall"
+        },
+        {
+          "type": "FINALS",
+          "start": "14:00",
+          "end": "15:00",
+          "venueName": "Multipurpose Auditorium"
+        }
+      ]
+    },
+    {
+      "title": "AI Event",
+      "nickname": "GENIX",
+      "desc": "Next-generation AI challenge combining prompt engineering and smart automation.",
+      "color": "orange",
+      "type": "INDIVIDUAL",
+      "minTeam": 1,
+      "maxTeam": 1,
+      "rounds": [
+        {
+          "type": "PRELIMS_MAINS",
+          "start": "11:45",
+          "end": "13:00",
+          "venueName": "Lab"
+        }
+      ]
+    },
+    {
+      "title": "Software Contest",
+      "nickname": "CODEFLUX",
+      "desc": "Build and demonstrate working software solutions to real-world problem statements.",
+      "color": "cyan",
+      "type": "TEAM",
+      "minTeam": 2,
+      "maxTeam": 3,
+      "rounds": [
+        {
+          "type": "PRELIMS_MAINS",
+          "start": "10:30",
+          "end": "11:45",
+          "venueName": "Lab"
+        }
+      ]
+    },
+    {
+      "title": "Personality Contest",
+      "nickname": "PERSONIA",
+      "desc": "Showcase communication, leadership, stage presence, and rapid Q&A confidence.",
+      "color": "cyan",
+      "type": "INDIVIDUAL",
+      "minTeam": 1,
+      "maxTeam": 1,
+      "rounds": [
+        {
+          "type": "PRELIMS",
+          "start": "11:45",
+          "end": "13:00",
+          "venueName": "Classroom"
+        },
+        {
+          "type": "FINALS",
+          "start": "15:45",
+          "end": "16:15",
+          "venueName": "Multipurpose Auditorium"
+        }
+      ]
+    },
+    {
+      "title": "Marketing",
+      "nickname": "ADSPARK",
+      "desc": "Pitch innovative tech product campaigns, branding ideas, and market strategies.",
+      "color": "yellow",
+      "type": "TEAM",
+      "minTeam": 3,
+      "maxTeam": 5,
+      "rounds": [
+        {
+          "type": "PRELIMS_MAINS",
+          "start": "10:30",
+          "end": "11:45",
+          "venueName": "Multipurpose Auditorium"
+        }
+      ]
+    },
+    {
+      "title": "Connection",
+      "nickname": "LINKTRON",
+      "desc": "Connect visual clues, tech terms, and lateral-thinking puzzles with your team.",
+      "color": "yellow",
+      "type": "TEAM",
+      "minTeam": 2,
+      "maxTeam": 3,
+      "rounds": [
+        {
+          "type": "PRELIMS",
+          "start": "14:00",
+          "end": "15:00",
+          "venueName": "Golden Jubilee AC Seminar Hall"
+        },
+        {
+          "type": "FINALS",
+          "start": "15:00",
+          "end": "15:45",
+          "venueName": "Multipurpose Auditorium"
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import client, { formatApiError } from '../../api/client';
-import { Button, Input, Modal, SurfaceCard, TagChip, ToastBanner } from '../ui';
+import { Button, DataTable, Input, Modal, SurfaceCard, TagChip, ToastBanner } from '../ui';
 import PrintReport from './PrintReport';
 
 export default function Standings({ event, portal, onComplete = undefined }) {
@@ -52,9 +52,9 @@ export default function Standings({ event, portal, onComplete = undefined }) {
     ...data.boards.map(board => ({ title: board.title, columns: ['Rank', 'Name', 'Points'],
       rows: board.rows.map(r => [r.rank, r.name, r.score]) }))
   ];
-  const rounds = (event.rounds ?? []).map(r => r.roundType);
+  const rounds = (event.rounds ?? []).flatMap(r => r.roundType === 'PRELIMS_MAINS' ? ['PRELIMS', 'FINALS'] : [r.roundType]);
   const editing = !participant && !data.completedAt;
-  const inputs = [['prelims', 'Prelims score'], ['finals', 'Finals score'], ['place', 'Winner place']];
+  const inputs = [['prelims', 'Prelims score'], ['finals', 'Mains score'], ['place', 'Winner place']];
   return <SurfaceCard className="space-y-4 p-5 text-sm">
     <div className="flex flex-wrap justify-between items-center gap-3">
       <h2 className="font-bold text-lg">{event.title} · Standings</h2>
@@ -68,23 +68,34 @@ export default function Standings({ event, portal, onComplete = undefined }) {
     {editing && <p>Enter scores per registration. Equal scores share a rank. Assign winner places separately, then complete the event to publish them.</p>}
     {editing && <div className="max-h-96 overflow-auto">
       <table className="w-full text-left text-xs">
-        <thead className="sticky top-0 bg-slate-100"><tr>{['Entry', 'Prelims', 'Finals', 'Place', ''].map(h => <th key={h} className="p-3">{h}</th>)}</tr></thead>
+        <thead className="sticky top-0 bg-slate-100"><tr>{['Entry', 'Team ID', 'Prelims', 'Mains', 'Place', 'Actions'].map(h => <th key={h} className="p-3">{h}</th>)}</tr></thead>
         <tbody>{data.entries.map(r => <tr key={r.id} className="border-b border-slate-200">
-          <td className="p-3"><strong>{r.name}</strong><div>{r.code}</div></td>
+          <td className="p-3"><strong>{r.name}</strong><div>{r.code}</div></td><td>{r.teamCode || '—'}</td>
           {inputs.map(([k]) => <td key={k} className="p-3">{r.scores[k] ?? '—'}</td>)}
           <td><Button size="xs" variant="subtle" onClick={() => { setError(''); setEntry(r); }}>Edit entry</Button></td>
         </tr>)}</tbody>
       </table>
       {!data.entries.length && <p className="p-3">Confirmed registrations will appear here.</p>}
     </div>}
-    <div className="grid gap-3 sm:grid-cols-2">
+    {portal === 'admin' ? <div className="space-y-4">
+      {[{title:'Winners', rows:data.winners}, ...data.boards].map((board,i) => !!board.rows.length &&
+        <section className="space-y-2" key={i}>
+          <h3 className="font-semibold">{board.title}</h3>
+          <DataTable rows={board.rows} columns={[
+            {key:i ? 'rank' : 'place',label:i ? 'Rank' : 'Place'},
+            {key:'teamCode',label:'Team ID',render:r => r.teamCode || '—'},
+            {key:'name',label:'Participant / team'},
+            ...(i ? [{key:'score',label:'Points'}] : []),
+          ]}/>
+        </section>)}
+    </div> : <div className="grid gap-3 sm:grid-cols-2">
       {sections.map((s, idx) => s.rows.length > 0 && <div key={idx} className="rounded-xl bg-slate-50 p-4">
         <h3 className="font-bold">{s.title}</h3>
         <ol>{s.rows.map(([rank, name, score], i) => <li key={i} className="py-2 border-b flex gap-3">
           <strong>#{rank}</strong><span className="flex-1">{name}</span>{score != null && <span>{score} pts</span>}
         </li>)}</ol>
       </div>)}
-    </div>
+    </div>}
     {!sections.some(s => s.rows.length) && <p>No results available yet.</p>}
     {editing && <Button onClick={() => { setError(''); setConfirmation(true); }}>Complete event</Button>}
     <Modal open={!!entry || confirmation} title={confirmation ? 'Complete ' + event.title + '?' : entry?.name}

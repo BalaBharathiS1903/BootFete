@@ -2,39 +2,53 @@ package com.bhc.bootfeet.dto;
 
 import com.bhc.bootfeet.entity.*;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 
 import java.time.LocalDateTime;
 import java.util.List;
 
 public class RegistrationDto {
+    public record DepartmentEntry(
+            @Valid @NotNull MemberInput student,
+            @NotEmpty @Size(max = 2, message = "Maximum 2 events allowed") List<@NotNull Long> eventIds,
+            java.util.Map<Long, java.util.Map<String, String>> formAnswers,
+            @Size(max = 2) java.util.Map<Long, @NotNull @Size(max = 500) String> eventDetails
+    ) {}
+
+    public record DepartmentRequest(
+            @NotBlank @Pattern(regexp = "Shift I|Shift II", message = "Select Shift I or Shift II") String shift,
+            @Valid @NotEmpty @Size(max = 10, message = "Maximum 10 department members allowed")
+            List<@NotNull DepartmentEntry> members
+    ) {}
 
     public record MemberInput(
-            @NotBlank(message = "Member name is required") String name,
-            @NotBlank(message = "Member roll/register number is required") String registerNo,
-            String college,
-            @NotBlank(message = "Member department is required") String department,
-            @NotBlank(message = "Member year is required") String year,
-            @NotBlank(message = "Member email is required") @Email(message = "Invalid member email") String email,
+            @NotBlank(message = "Member name is required") @Size(max = 120) String name,
+            @NotBlank(message = "Member roll/register number is required") @Size(max = 40) String registerNo,
+            @Size(max = 180) String college,
+            @NotBlank(message = "Member department is required") @Size(max = 100) String department,
+            @NotBlank(message = "Member year is required") @Size(max = 20) String year,
+            @NotBlank(message = "Member email is required") @Email(message = "Invalid member email") @Size(max = 150) String email,
             @NotBlank(message = "Member phone is required")
             @Pattern(regexp = "^[0-9+\\-\\s]{10,15}$", message = "Invalid member phone number") String phone
     ) {}
 
     public record RegisterRequest(
-            @NotBlank(message = "Name is required") String name,
-            @NotBlank(message = "Register/roll number is required") String registerNo,
-            String college,
-            @NotBlank(message = "Department is required") String department,
-            @NotBlank(message = "Year is required") String year,
-            @NotBlank(message = "Email is required") @Email(message = "Invalid email address") String email,
+            @NotBlank(message = "Name is required") @Size(max = 120) String name,
+            @NotBlank(message = "Register/roll number is required") @Size(max = 40) String registerNo,
+            @Size(max = 180) String college,
+            @NotBlank(message = "Department is required") @Size(max = 100) String department,
+            @NotBlank(message = "Year is required") @Size(max = 20) String year,
+            @NotBlank(message = "Email is required") @Email(message = "Invalid email address") @Size(max = 150) String email,
             @NotBlank(message = "Phone number is required")
             @Pattern(regexp = "^[0-9+\\-\\s]{10,15}$", message = "Invalid phone number") String phone,
             @NotEmpty(message = "Select at least one event") List<@jakarta.validation.constraints.NotNull Long> eventIds,
-            String teamName,
-            String teamCode,
+            @Size(max = 150) String teamName,
+            @Size(max = 40) String teamCode,
             @Valid List<@jakarta.validation.constraints.NotNull MemberInput> members,
             Boolean overrideRules,
             String overrideReason,
@@ -64,6 +78,8 @@ public class RegistrationDto {
             String portalUsername
     ) {}
 
+    public record ParticipantDetail(String name, String details) {}
+
     public record RegistrationView(
             Long id,
             String registrationCode,
@@ -75,6 +91,8 @@ public class RegistrationDto {
             String studentName,
             String college,
             String department,
+            String shift,
+            List<ParticipantDetail> eventDetails,
             String year,
             String email,
             String phone,

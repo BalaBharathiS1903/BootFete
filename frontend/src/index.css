@@ -1,4 +1,18 @@
+@import '@fontsource/anton/latin-400.css';
 @import './styles/tokens.css';
+
+@font-face {
+  font-family: Inter;
+  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  src: url('@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2') format('woff2');
+  font-weight: 200 800;
+  font-display: swap;
+}
 
 @tailwind base;
 @tailwind components;
@@ -10,6 +24,12 @@
     color: var(--ink-primary);
     background-color: var(--bg-canvas);
     font-family: var(--font-sans);
+  }
+
+  :where(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--font-display);
+    letter-spacing: -.025em;
+    text-wrap: balance;
   }
 
   body {
@@ -24,6 +44,20 @@
     }
   }
 }
+
+/* One continuous name, with a contrasting edition on light and dark surfaces. */
+.event-wordmark {
+  display: inline-block;
+  padding-inline: .065em;
+  font-family: Anton, Impact, 'Arial Narrow', sans-serif;
+  font-weight: 400;
+  line-height: 1.18;
+  letter-spacing: .012em;
+  white-space: nowrap;
+  transform: skewX(-7deg);
+}
+.event-wordmark > span { color: var(--edition-ink, #6034df); }
+.fest-hero, footer, .wordmark-inverse { --edition-ink: #ffda54; }
 
 .ice-bg,
 .ice-canvas {

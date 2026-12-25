@@ -328,7 +328,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\"name\":\"Postman Test\",\"registerNo\":\"PM-TEST-{{runId}}\",\"department\":\"MCA\",\"year\":\"I MCA\",\"email\":\"pm-test-{{runId}}@example.org\",\"phone\":\"9876543210\",\"eventTitles\":[\"Debugging\"]}"
+          "raw": "{\"name\":\"Postman Test\",\"registerNo\":\"PM-TEST-{{runId}}\",\"department\":\"MCA\",\"year\":\"I MCA\",\"email\":\"pm-test-{{runId}}@example.org\",\"phone\":\"9876543210\",\"eventTitles\":[\"Debugging - BUGQUEST\"]}"
         }
       },
       "event": [
@@ -365,7 +365,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\"name\":\"Postman Test\",\"registerNo\":\"PM-TEST-{{runId}}\",\"department\":\"MCA\",\"year\":\"I MCA\",\"email\":\"pm-test-{{runId}}@example.org\",\"phone\":\"9876543210\",\"eventTitles\":[\"Debugging\"]}"
+          "raw": "{\"name\":\"Postman Test\",\"registerNo\":\"PM-TEST-{{runId}}\",\"department\":\"MCA\",\"year\":\"I MCA\",\"email\":\"pm-test-{{runId}}@example.org\",\"phone\":\"9876543210\",\"eventTitles\":[\"Debugging - BUGQUEST\"]}"
         }
       },
       "event": [
@@ -403,7 +403,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\"name\":\"Postman Test\",\"registerNo\":\"PM-TEST-{{runId}}\",\"department\":\"MCA\",\"year\":\"I MCA\",\"email\":\"pm-test-{{runId}}@example.org\",\"phone\":\"9876543210\",\"eventTitles\":[\"Debugging\"]}"
+          "raw": "{\"name\":\"Postman Test\",\"registerNo\":\"PM-TEST-{{runId}}\",\"department\":\"MCA\",\"year\":\"I MCA\",\"email\":\"pm-test-{{runId}}@example.org\",\"phone\":\"9876543210\",\"eventTitles\":[\"Debugging - BUGQUEST\"]}"
         }
       },
       "event": [

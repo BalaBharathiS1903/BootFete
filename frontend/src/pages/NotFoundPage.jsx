@@ -1,3 +1,4 @@
+import { EVENT_NAME } from '../data/brand.js';
 import { Link } from 'react-router-dom';
 import Navbar from '../components/common/Navbar';
 import Footer from '../components/common/Footer';
@@ -12,7 +13,7 @@ export default function NotFoundPage() {
           <TagChip>Error 404</TagChip>
           <h1 className="font-display font-extrabold text-3xl text-[#1E2432]">Page Not Found</h1>
           <p className="text-xs text-[#525E72]">
-            The BOOTFETE link you followed does not exist or has moved.
+            The {EVENT_NAME} link you followed does not exist or has moved.
           </p>
           <div className="pt-2 flex justify-center gap-3">
             <Link to="/">

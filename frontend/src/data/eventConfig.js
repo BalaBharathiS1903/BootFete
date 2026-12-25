@@ -1,19 +1,31 @@
+import { EVENT_NAME } from './brand.js';
+import program from '../../../backend/src/main/resources/festival.json' with { type: 'json' };
+
+export const roundLabel = type => ({
+  PRELIMS: 'Prelims', FINALS: 'Mains', PRELIMS_MAINS: 'Prelims & Mains',
+})[type] || type;
+
+const allSlots = program.events.flatMap(event => event.rounds);
+const start = allSlots.map(r => r.start).sort()[0];
+const end = allSlots.map(r => r.end).sort().at(-1);
+const range = (from, to) => [from, to].map(formatTime12).join(' – ');
+
 export const FEST_META = {
-  name: 'BOOTFETE',
+  name: EVENT_NAME,
   tagline: 'Department of Master of Computer Application',
   department: 'Master of Computer Application',
   college: 'Bishop Heber College, Trichy',
   dateLabel: 'Jan 20, 2027',
   date: '20/01/2027',
-  isoStart: '2027-01-20T10:30:00+05:30',
-  time: '10:30 AM – 04:10 PM',
-  lunchBreak: '12:30 PM – 01:30 PM',
+  isoStart: `${program.date}T${start}:00+05:30`,
+  time: range(start, end),
+  lunchBreak: range(program.lunchStart, program.lunchEnd),
   venue: 'CS Block & Multipurpose Auditorium, Bishop Heber College, Trichy',
   email: 'admin@bootfete.edu.in',
   phone: '0431-2770136',
   mapLink: 'https://maps.google.com/?q=Bishop+Heber+College+Trichy',
   heroImage: '/assets/hero-bootfete.webp',
-  heroAlt: 'Abstract frosted glass cubes, obsidian slate UI cards, and geometric code nodes for BOOTFETE 2027',
+  heroAlt: `Abstract frosted glass cubes, obsidian slate UI cards, and geometric code nodes for ${EVENT_NAME}`,
 };
 
 export const EVENT_META = FEST_META;
@@ -34,179 +46,96 @@ export const YEARS = ['I MCA', 'II MCA', 'I M.Sc', 'II M.Sc', 'I UG', 'II UG', '
 export const EVENT_ASSET_MAP = {
   debugging: {
     image: '/assets/event-debugging.webp',
-    alt: 'Frosted debugger window illustration with syntax lines and mint checkmark for Debugging event',
   },
   'web design': {
     image: '/assets/event-web-design.webp',
-    alt: 'Layered frosted desktop and mobile wireframe illustration for Web Design event',
   },
   quiz: {
     image: '/assets/event-quiz.webp',
-    alt: 'Minimal geometric quiz cards and stopwatch dial illustration for Quiz event',
   },
   'ai event': {
     image: '/assets/event-ai-event.webp',
-    alt: 'Crystalline neural network nodes and light beams illustration for AI Event',
   },
   'software contest': {
     image: '/assets/event-software-contest.webp',
-    alt: 'Isometric modular software blocks connected to a code window for Software Contest',
   },
   'personality contest': {
     image: '/assets/event-personality-contest.webp',
-    alt: 'Silver-slate geometric podium and microphone inside frosted ring for Personality Contest',
   },
   marketing: {
     image: '/assets/event-marketing.webp',
-    alt: 'Floating analytics bar chart card and megaphone illustration for Marketing event',
   },
   connection: {
     image: '/assets/event-connection.webp',
-    alt: 'Interlocking frosted puzzle nodes and bridge links illustration for Connection event',
   },
 };
 
 export function getEventVisual(title) {
-  const key = String(title || '').trim().toLowerCase();
-  return (
-    EVENT_ASSET_MAP[key] || {
-      image: '/assets/hero-bootfete.webp',
-      alt: `${title || 'BOOTFETE'} competition illustration`,
-    }
-  );
+  const key = String(title || '').split(' - ')[0].trim().toLowerCase();
+  return {
+      image: EVENT_ASSET_MAP[key]?.image || '/assets/hero-bootfete.webp',
+      alt: `${title || EVENT_NAME} competition illustration`,
+  };
 }
 
-export const SCHEDULE_ITEMS = [
-  { event: 'Debugging', round: 'PRELIMS', time: '10:30 AM – 11:00 AM', venue: 'CS Lab 4', type: 'INDIVIDUAL' },
-  { event: 'Web Design', round: 'PRELIMS', time: '10:30 AM – 11:00 AM', venue: 'CS Lab 4', type: 'TEAM' },
-  { event: 'Quiz', round: 'PRELIMS', time: '10:30 AM – 11:00 AM', venue: 'CS 202', type: 'TEAM' },
-  { event: 'AI Event', round: 'PRELIMS', time: '10:30 AM – 11:00 AM', venue: 'Multipurpose Auditorium', type: 'INDIVIDUAL' },
-  { event: 'Debugging', round: 'FINALS', time: '11:00 AM – 12:00 PM', venue: 'CS Lab 4', type: 'INDIVIDUAL' },
-  { event: 'Web Design', round: 'FINALS', time: '11:00 AM – 12:00 PM', venue: 'CS Lab 4', type: 'TEAM' },
-  { event: 'Software Contest', round: 'PRELIMS', time: '12:00 PM – 12:30 PM', venue: 'CS Lab 4', type: 'TEAM' },
-  { event: 'Personality Contest', round: 'PRELIMS', time: '12:00 PM – 12:30 PM', venue: 'CS 204', type: 'INDIVIDUAL' },
-  { event: 'Marketing', round: 'PRELIMS', time: '12:00 PM – 12:30 PM', venue: 'CS 202', type: 'TEAM' },
-  { event: 'Connection', round: 'PRELIMS', time: '12:00 PM – 12:30 PM', venue: 'CS 203', type: 'TEAM' },
-  { event: 'Quiz', round: 'FINALS', time: '01:30 PM – 02:30 PM', venue: 'Multipurpose Auditorium', type: 'TEAM' },
-  { event: 'Software Contest', round: 'FINALS', time: '02:30 PM – 03:20 PM', venue: 'CS Lab 4', type: 'TEAM' },
-  { event: 'Personality Contest', round: 'FINALS', time: '02:30 PM – 03:20 PM', venue: 'Multipurpose Auditorium', type: 'INDIVIDUAL' },
-  { event: 'Connection', round: 'FINALS', time: '02:30 PM – 03:20 PM', venue: 'GJ Block Seminar Hall', type: 'TEAM' },
-  { event: 'Marketing', round: 'FINALS', time: '03:20 PM – 04:10 PM', venue: 'Multipurpose Auditorium', type: 'TEAM' },
-];
+// The same source seeds Spring. API data takes precedence over these offline defaults.
+export const EVENT_SHOWCASE = program.events.map((event, index) => ({
+  ...event, id: index + 1, title: `${event.title} - ${event.nickname}`,
+  rounds: event.rounds.map((slot, id) => ({
+    id, roundType: slot.type, roundDate: program.date, startTime: slot.start,
+    endTime: slot.end, venueName: slot.venueName,
+  })),
+}));
 
-export const EVENT_SHOWCASE = [
-  {
-    id: 1,
-    title: 'Debugging',
-    type: 'INDIVIDUAL',
-    desc: 'Track down tricky syntax, logic, and runtime bugs under timed competition.',
-    prelims: '10:30 AM – 11:00 AM · CS Lab 4',
-    finals: '11:00 AM – 12:00 PM · CS Lab 4',
-  },
-  {
-    id: 2,
-    title: 'Web Design',
-    type: 'TEAM',
-    desc: 'Craft responsive, modern web interfaces from a live creative prompt.',
-    prelims: '10:30 AM – 11:00 AM · CS Lab 4',
-    finals: '11:00 AM – 12:00 PM · CS Lab 4',
-  },
-  {
-    id: 3,
-    title: 'Quiz',
-    type: 'TEAM',
-    desc: 'Fast-paced tech and CS fundamentals quiz with prelims and auditorium stage finals.',
-    prelims: '10:30 AM – 11:00 AM · CS 202',
-    finals: '01:30 PM – 02:30 PM · Multipurpose Auditorium',
-  },
-  {
-    id: 4,
-    title: 'AI Event',
-    type: 'INDIVIDUAL',
-    desc: 'Next-generation AI challenge combining prompt engineering and smart automation.',
-    prelims: '10:30 AM – 11:00 AM · Multipurpose Auditorium',
-    finals: null,
-  },
-  {
-    id: 5,
-    title: 'Software Contest',
-    type: 'TEAM',
-    desc: 'Build and demonstrate working software solutions to real-world problem statements.',
-    prelims: '12:00 PM – 12:30 PM · CS Lab 4',
-    finals: '02:30 PM – 03:20 PM · CS Lab 4',
-  },
-  {
-    id: 6,
-    title: 'Personality Contest',
-    type: 'INDIVIDUAL',
-    desc: 'Showcase communication, leadership, stage presence, and rapid Q&A confidence.',
-    prelims: '12:00 PM – 12:30 PM · CS 204',
-    finals: '02:30 PM – 03:20 PM · Multipurpose Auditorium',
-  },
-  {
-    id: 7,
-    title: 'Marketing',
-    type: 'TEAM',
-    desc: 'Pitch innovative tech product campaigns, branding ideas, and market strategies.',
-    prelims: '12:00 PM – 12:30 PM · CS 202',
-    finals: '03:20 PM – 04:10 PM · Multipurpose Auditorium',
-  },
-  {
-    id: 8,
-    title: 'Connection',
-    type: 'TEAM',
-    desc: 'Connect visual clues, tech terms, and lateral-thinking puzzles with your team.',
-    prelims: '12:00 PM – 12:30 PM · CS 203',
-    finals: '02:30 PM – 03:20 PM · GJ Block Seminar Hall',
-  },
-];
+export const SCHEDULE_ITEMS = EVENT_SHOWCASE.flatMap(event =>
+  event.rounds.map(round => ({ ...round, eventTitle: event.title })));
 
 export const SPONSORS = [
   { role: 'Academic Host', label: FEST_META.tagline },
   { role: 'Venue Partner', label: 'BHC Multipurpose Auditorium' },
-  { role: 'Lab Infrastructure', label: 'CS Lab 4 & Block' },
+  { role: 'Lab Infrastructure', label: 'Lab' },
   { role: 'Event Team', label: 'Event Heads' },
   { role: 'Test Platform', label: 'Proctored Code & Quiz Hub' },
 ];
 
 export const GALLERY_ITEMS = [
   {
-    title: 'Debugging Arena',
-    caption: 'Timed code diagnosis inside CS Lab 4.',
+    title: EVENT_SHOWCASE[0].title,
+    caption: 'Timed code diagnosis inside Lab.',
     image: '/assets/event-debugging.webp',
     alt: 'Frosted code debugger window illustration',
     tall: true,
   },
   {
-    title: 'Web Design Studio',
+    title: EVENT_SHOWCASE[1].title,
     caption: 'Responsive interfaces from prompt to screen.',
     image: '/assets/event-web-design.webp',
     alt: 'Desktop and smartphone UI wireframe illustration',
     tall: false,
   },
   {
-    title: 'Auditorium Quiz Finals',
+    title: EVENT_SHOWCASE[2].title,
     caption: 'Fast CS fundamentals and buzzer showdowns.',
     image: '/assets/event-quiz.webp',
     alt: 'Trivia cards and stopwatch dial illustration',
     tall: false,
   },
   {
-    title: 'AI & Automation Track',
+    title: EVENT_SHOWCASE[3].title,
     caption: 'Prompt craft and intelligent workflows.',
     image: '/assets/event-ai-event.webp',
     alt: 'Neural network nodes and frosted cards illustration',
     tall: true,
   },
   {
-    title: 'Software Architecture Track',
-    caption: 'Full-stack team prototypes in CS Lab 4.',
+    title: EVENT_SHOWCASE[4].title,
+    caption: 'Full-stack team prototypes in Lab.',
     image: '/assets/event-software-contest.webp',
     alt: 'Modular 3D software architecture blocks illustration',
     tall: false,
   },
   {
-    title: 'Marketing Strategy Floor',
+    title: EVENT_SHOWCASE[6].title,
     caption: 'Campaign analytics and live product pitches.',
     image: '/assets/event-marketing.webp',
     alt: '3D bar chart card and megaphone illustration',
@@ -231,7 +160,7 @@ export function formatStudentRound(round) {
   if (typeof round === 'string') return round;
   if (!round) return '';
   const { roundType, date, startTime, endTime, venue, building } = round;
-  const label = { PRELIMS: 'Prelims', FINALS: 'Finals' }[roundType] || roundType;
+  const label = roundLabel(roundType);
   const day = date && Number.isFinite(Date.parse(date)) ? roundDate.format(new Date(date)) : date;
   const time = [startTime, endTime].filter(Boolean).map(formatTime12).join(' – ');
   const location = [venue, building].filter(Boolean).join(', ');

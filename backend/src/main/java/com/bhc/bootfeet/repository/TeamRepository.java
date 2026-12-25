@@ -12,6 +12,11 @@ import java.util.Optional;
 
 public interface TeamRepository extends JpaRepository<Team, Long> {
 
+    long countByArchivedFalse();
+
+    @EntityGraph(attributePaths = {"leader", "members", "members.student"})
+    java.util.List<Team> findByArchivedFalseOrderByCreatedAtDescIdDesc();
+
     @EntityGraph(attributePaths = {"leader", "members", "members.student"})
     Optional<Team> findByAccessToken(String accessToken);
 

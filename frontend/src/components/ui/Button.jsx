@@ -34,10 +34,11 @@ export default function Button({
   ...props
 }) {
   const classes = `inline-flex items-center justify-center gap-1.5 rounded-full font-semibold transition duration-150 motion-safe:enabled:active:scale-[0.97] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-obsidian focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed ${VARIANTS[variant] || VARIANTS.primary} ${SIZES[size] || SIZES.md} ${className}`;
-  if (to) return <Link to={to} className={classes} {...props}>{children}</Link>;
+  if (to) return <Link data-variant={variant} to={to} className={classes} {...props}>{children}</Link>;
   return (
     <button
       type={type === "submit" || type === "reset" ? type : "button"}
+      data-variant={variant}
       className={classes}
       {...props}
     >

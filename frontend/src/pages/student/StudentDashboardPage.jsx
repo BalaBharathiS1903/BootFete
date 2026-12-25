@@ -70,7 +70,7 @@ export default function StudentDashboardPage() {
           </h1>
           <p className="text-xs text-[#525E72] mt-0.5">
             {data
-              ? `${data.registerNo} · ${data.department} · ${data.approvedEventCount} Confirmed Event(s)`
+              ? `${data.registerNo} · ${data.department} · ${data.approvedEventCount} confirmed events`
               : 'Your confirmed events, scheduled rounds, online assessments, and published scores.'}
           </p>
         </div>
@@ -78,7 +78,7 @@ export default function StudentDashboardPage() {
         <ToastBanner tone="error" message={error} onClose={() => setError('')} />
         {data?.pending?.map(row=><BoardCard key={row.id}>
           <div className="flex gap-2 flex-wrap items-center">
-            <h2 className="font-semibold">{row.eventTitle} · ₹{row.price ?? 150} · Pending</h2>
+            <h2 className="font-semibold">{row.eventTitle} · Pending</h2>
             <span>{row.teamName} {row.notes}</span>
             <RecordActions kind="entry" item={row} url={'/api/auth/records/entries/'+row.id} refresh={load}/>
           </div>
@@ -92,14 +92,14 @@ export default function StudentDashboardPage() {
           <>
             <WellColumn icon={Calendar} title="Confirmed Events & Rounds" count={data.confirmedEvents?.length || 0}>
               {(!data.confirmedEvents || data.confirmedEvents.length === 0) ? (
-                <EmptyState title="No confirmed events" description="Confirmed registrations appear here automatically." />
+                <EmptyState title="No confirmed events" description="Individual and team events appear here after approval, including entries submitted by your department." />
               ) : (
                 <div className="grid sm:grid-cols-2 gap-3.5">
                   {data.confirmedEvents.map((ev) => (
                     <BoardCard key={ev.eventId} accent="success">
                       <div className="text-xs space-y-2">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-display font-bold text-base text-[#1E2432]">{ev.eventTitle} · ₹{ev.price ?? 150}</span>
+                          <span className="font-display font-bold text-base text-[#1E2432]">{ev.eventTitle}</span>
                           {ev.qualified && (
                             <TagChip tone="success">
                               <Award className="w-3 h-3" /> Finalist
